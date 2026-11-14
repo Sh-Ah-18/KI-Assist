@@ -1,0 +1,8 @@
+libandroidx.graphics.path.so: LOAD alignment ['0x4000', '0x4000', '0x4000']
+libc++_shared.so: LOAD alignment ['0x4000', '0x4000', '0x4000', '0x4000']
+libjarvis.so: LOAD alignment ['0x4000', '0x4000', '0x4000']
+libonnxruntime.so: LOAD alignment ['0x4000', '0x4000', '0x4000']
+libsherpa-onnx-c-api.so: LOAD alignment ['0x4000', '0x4000', '0x4000']
+libsherpa-onnx-cxx-api.so: LOAD alignment ['0x4000', '0x4000', '0x4000']
+libsherpa-onnx-jni.so: LOAD alignment ['0x4000', '0x4000', '0x4000']
+libsqlcipher.so: LOAD alignment ['0x4000', '0x4000', '0x4000']

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="de.jarvis.offline.DomainTest" tests="24" skipped="0" failures="0" errors="0" timestamp="2026-11-14T13:00:38.274Z" hostname="0019bc6e0eac" time="0.409">
+  <properties/>
+  <testcase name="oneOffHasNoRecurrence" classname="de.jarvis.offline.DomainTest" time="0.026"/>
+  <testcase name="recallSuccessAdvancesSchedule" classname="de.jarvis.offline.DomainTest" time="0.075"/>
+  <testcase name="malformedJsonCannotExecute" classname="de.jarvis.offline.DomainTest" time="0.099"/>
+  <testcase name="vagueDatesNeverSchedule" classname="de.jarvis.offline.DomainTest" time="0.004"/>
+  <testcase name="ambiguousDstTimeRejected" classname="de.jarvis.offline.DomainTest" time="0.031"/>
+  <testcase name="recallIntervalIsBounded" classname="de.jarvis.offline.DomainTest" time="0.03"/>
+  <testcase name="pastDateRejected" classname="de.jarvis.offline.DomainTest" time="0.001"/>
+  <testcase name="unknownActionRejected" classname="de.jarvis.offline.DomainTest" time="0.0"/>
+  <testcase name="invalidRepeatRejected" classname="de.jarvis.offline.DomainTest" time="0.001"/>
+  <testcase name="germanDstAmbiguityRejected" classname="de.jarvis.offline.DomainTest" time="0.009"/>
+  <testcase name="tomorrowGermanRequestResolvesLocally" classname="de.jarvis.offline.DomainTest" time="0.001"/>
+  <testcase name="summerDateUsesDst" classname="de.jarvis.offline.DomainTest" time="0.001"/>
+  <testcase name="nonexistentDstTimeRejected" classname="de.jarvis.offline.DomainTest" time="0.0"/>
+  <testcase name="recallFailureResetsSchedule" classname="de.jarvis.offline.DomainTest" time="0.0"/>
+  <testcase name="fullTextSearchEscapesOperatorsAndDeduplicates" classname="de.jarvis.offline.DomainTest" time="0.024"/>
+  <testcase name="unknownZoneRejected" classname="de.jarvis.offline.DomainTest" time="0.003"/>
+  <testcase name="missedWeeklyRecurrencesAdvanceIntoFuture" classname="de.jarvis.offline.DomainTest" time="0.0"/>
+  <testcase name="dailyRecurrenceKeepsLocalTimeAcrossDst" classname="de.jarvis.offline.DomainTest" time="0.001"/>
+  <testcase name="germanDateYearRollover" classname="de.jarvis.offline.DomainTest" time="0.0"/>
+  <testcase name="emptyTitleRejected" classname="de.jarvis.offline.DomainTest" time="0.01"/>
+  <testcase name="dstGapRecurrenceShiftsForwardExplicitly" classname="de.jarvis.offline.DomainTest" time="0.0"/>
+  <testcase name="blankSearchProducesNoQuery" classname="de.jarvis.offline.DomainTest" time="0.001"/>
+  <testcase name="winterDateUsesBerlinOffset" classname="de.jarvis.offline.DomainTest" time="0.066"/>
+  <testcase name="unknownFieldsRejected" classname="de.jarvis.offline.DomainTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

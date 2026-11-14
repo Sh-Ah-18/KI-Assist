@@ -1,0 +1,2 @@
+REAL JNI INFERENCE: Blue and Green.
+PASS: missing model, UTF-8 prompt, model template, streaming, cancellation, context reset

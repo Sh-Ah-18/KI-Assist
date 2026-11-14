@@ -1,0 +1,355 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package de.jarvis.offline.ui
+
+import android.Manifest
+import de.jarvis.offline.MainActivity
+import android.app.AlarmManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.jarvis.offline.domain.*
+import de.jarvis.offline.reminders.Reminders
+import java.time.*
+import java.time.format.DateTimeFormatter
+import org.json.JSONObject
+
+private val ink=Color(0xFF080D15)
+private val panel=Color(0xFF111C2B)
+private val blue=Color(0xFF85BEFF)
+private val muted=Color(0xFF9BAAC0)
+private val colorScheme=darkColorScheme(primary=blue,onPrimary=ink,background=ink,surface=ink,surfaceVariant=panel,secondary=Color(0xFF8CE0C1),onSurface=Color(0xFFE7EDF7),onSurfaceVariant=muted)
+private val shape=RoundedCornerShape(20.dp)
+
+@Composable fun JarvisScreen(vm: JarvisViewModel) {
+    MaterialTheme(colorScheme=colorScheme) {
+        val s by vm.state.collectAsStateWithLifecycle()
+        var tab by rememberSaveable { mutableIntStateOf(0) }
+        var dialog by remember { mutableStateOf<String?>(null) }
+        var memory by remember { mutableStateOf<Memory?>(null) }
+        var source by remember { mutableStateOf<Long?>(null) }
+        var editingTask by remember { mutableStateOf<Task?>(null) }
+        var action by remember { mutableStateOf("") }
+        var exportConversation by remember { mutableStateOf<Long?>(null) }
+        val context=LocalContext.current
+        val modelPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importModel) }
+        val documentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importDocument) }
+        var speechKind by remember { mutableStateOf("asr") }
+        val speechPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> vm.importSpeech(uri,speechKind) } }
+        val exportPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let { uri -> vm.export(uri,exportConversation) } }
+        val notifications=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if(it) vm.notice("Benachrichtigungen erlaubt") else vm.notice("Benachrichtigungen sind deaktiviert; Aufgaben bleiben in der App sichtbar") }
+        val microphone=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if(it) vm.record() else vm.notice("Mikrofonzugriff wurde nicht erlaubt") }
+        fun startMic() {
+            if(s.recording || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.record()
+            else microphone.launch(Manifest.permission.RECORD_AUDIO)
+        }
+        fun requestExport(id: Long?) { exportConversation=id; dialog="export" }
+        Scaffold(
+            topBar={ Column(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=12.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Surface(color=panel,shape=RoundedCornerShape(14.dp),modifier=Modifier.size(42.dp)) { Box(contentAlignment=Alignment.Center) { Text("J",fontSize=24.sp,color=blue,fontWeight=FontWeight.Bold) } }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) { Text("JARVIS",fontWeight=FontWeight.Bold,fontSize=21.sp,letterSpacing=3.sp); Text("DEIN PRIVATER ASSISTENT",fontSize=9.sp,letterSpacing=1.7.sp,color=muted) }
+                    Surface(color=Color(0xFF12332D),shape=RoundedCornerShape(30.dp)) { Text("●  OFFLINE",Modifier.padding(horizontal=10.dp,vertical=7.dp),color=Color(0xFF8CE0C1),fontSize=10.sp,fontWeight=FontWeight.Bold) }
+                }
+            } },
+            bottomBar={ NavigationBar(containerColor=panel,tonalElevation=0.dp) {
+                val items=listOf("Chat" to Icons.Outlined.ChatBubbleOutline,"Gedächtnis" to Icons.Outlined.Psychology,"Aufgaben" to Icons.Outlined.CheckCircleOutline,"Bücher" to Icons.Outlined.MenuBook,"Lernen" to Icons.Outlined.School,"Optionen" to Icons.Outlined.Tune)
+                items.forEachIndexed { i,p -> NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Icon(p.second,contentDescription=p.first,modifier=Modifier.size(22.dp))},label={Text(p.first,fontSize=9.sp,maxLines=1)},colors=NavigationBarItemDefaults.colors(indicatorColor=Color(0xFF213C5D))) }
+            } }
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                if(s.busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=blue,trackColor=panel)
+                Row(Modifier.fillMaxWidth().background(panel.copy(alpha=0.5f)).padding(horizontal=18.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text(s.status,Modifier.weight(1f),fontSize=11.sp,color=muted,maxLines=3,overflow=TextOverflow.Ellipsis)
+                    if(s.busy) TextButton(onClick=vm::cancel,contentPadding=PaddingValues(horizontal=8.dp)) { Text("Stopp",fontSize=12.sp) }
+                }
+                if(!s.ready) { Box(Modifier.fillMaxSize().padding(24.dp),contentAlignment=Alignment.Center) { Text(s.status) } }
+                else when(tab) {
+                    0 -> Chat(s,vm,onMic={startMic()},onHistory={dialog="history"},onMemory={ source=it.id; memory=null; action=it.text; dialog="memory" },onAction={ text -> editingTask=null; action=text; dialog="task" },onModel={tab=5})
+                    1 -> MemoryScreen(s,vm,onOpenChat={id -> vm.selectChat(id);tab=0},onAdd={memory=null;source=null;action="";dialog="memory"},onEdit={memory=it;source=it.source;action=it.text;dialog="memory"})
+                    2 -> TasksScreen(s,vm,onAdd={editingTask=null;action="";dialog="task"},onEdit={t -> editingTask=t; action=JSONObject().put("action","reminder").put("title",t.title).put("localDateTime",t.local).put("zone",t.zone).put("repeat",t.repeat).toString();dialog="task"},onNotify={if(Build.VERSION.SDK_INT>=33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.notice("Benachrichtigungen sind in den Android-Einstellungen verwaltbar")},onExact={if(Build.VERSION.SDK_INT>=31) context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${context.packageName}")))})
+                    3 -> LibraryScreen(s,vm,onImport={documentPicker.launch(arrayOf("application/pdf","text/plain"))})
+                    4 -> LearningScreen(s,vm,onAdd={dialog="card"},onChat={vm.mode("Lernen");tab=0})
+                    5 -> SettingsScreen(s,vm,onModel={modelPicker.launch(arrayOf("*/*"))},onSpeech={kind -> speechKind=kind; speechPicker.launch(arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))},onExport={requestExport(null)},onDelete={dialog="wipe"},onHelp={dialog="help"},onLicenses={dialog="licenses"})
+                }
+            }
+        }
+        if(s.voiceText.isNotBlank()) AlertDialog(onDismissRequest=vm::dismissVoice,title={Text("Erkannten Text prüfen")},text={Text(s.voiceText)},confirmButton={TextButton(onClick=vm::acceptVoice){Text("In Eingabefeld übernehmen")}},dismissButton={TextButton(onClick=vm::dismissVoice){Text("Verwerfen")}})
+        if(s.proposedAction.isNotBlank()) TaskDialog(s.proposedAction,onDismiss=vm::dismissAction) { json,category -> vm.addTask(json,category);vm.dismissAction();vm.draft("") }
+        when(dialog) {
+            "history" -> AlertDialog(onDismissRequest={dialog=null},title={Text("Gesprächsarchiv")},text={LazyColumn {
+                items(s.conversations,key={it.id}) { c -> Row(verticalAlignment=Alignment.CenterVertically) {
+                    TextButton(onClick={vm.selectChat(c.id);dialog=null},modifier=Modifier.weight(1f)) { Text(c.title,maxLines=2) }
+                    IconButton(onClick={requestExport(c.id)},enabled=!s.busy){Icon(Icons.Outlined.FileDownload,"Gespräch exportieren")}
+                    IconButton(onClick={action=c.id.toString();dialog="deleteChat"},enabled=!s.busy){Icon(Icons.Outlined.DeleteOutline,"Gespräch löschen")}
+                } }
+            }},confirmButton={TextButton(onClick={vm.newChat();dialog=null},enabled=!s.busy){Text("Neues Gespräch")}},dismissButton={TextButton(onClick={dialog=null}){Text("Schließen")}})
+            "deleteChat" -> Confirm("Gespräch löschen?","Der Chat wird aus dem lokalen Archiv entfernt. Bereits gespeicherte Gedächtniseinträge bleiben erhalten.",onDismiss={dialog=null}) { vm.deleteChat(action.toLong());dialog=null }
+            "memory" -> MemoryDialog(action,memory?.kind ?: "Fakt",source,onDismiss={dialog=null}) { text,kind -> vm.saveMemory(text,kind,source,memory?.id); dialog=null }
+            "task" -> TaskDialog(action,onDismiss={dialog=null},initialCategory=editingTask?.category ?: "Allgemein") { json,category -> vm.addTask(json,category,editingTask?.id);dialog=null }
+            "card" -> CardDialog(onDismiss={dialog=null}) { q,a -> vm.addCard(q,a);dialog=null }
+            "export" -> Confirm("Unverschlüsselter Export","Die JSON-Datei enthält private Inhalte im Klartext. Wähle einen sicheren lokalen Speicherort. Das vollständige Exportformat enthält Chats, Gedächtnis, Aufgaben, Karten und Dokumenttext; keine Modelle oder Datenbankschlüssel.",onDismiss={dialog=null},label="Speicherort wählen") { dialog=null; exportPicker.launch("JARVIS-${LocalDate.now()}.json") }
+            "wipe" -> Confirm("Alle lokalen Inhalte löschen?","Chats, Gedächtnis, Aufgaben, Lernkarten, Dokumenttexte und importierte Modelle werden aus dieser App gelöscht. Bereits exportierte Dateien bleiben bestehen.",onDismiss={dialog=null}) { vm.wipe();dialog=null }
+            "licenses" -> {
+                val text=remember { context.assets.list("")!!.filter { it.startsWith("LICENSE") }.joinToString("\n\n") { name -> name+"\n"+context.assets.open(name).bufferedReader().use { it.readText() } } }
+                AlertDialog(onDismissRequest={dialog=null},title={Text("Open-Source-Lizenzen")},text={Text(text,Modifier.verticalScroll(rememberScrollState()),fontSize=11.sp)},confirmButton={TextButton(onClick={dialog=null}){Text("Schließen")}})
+            }
+            "help" -> AlertDialog(onDismissRequest={dialog=null},title={Text("Offline starten")},text={Column(Modifier.verticalScroll(rememberScrollState())) { Text(HELP,fontSize=13.sp,lineHeight=21.sp) }},confirmButton={TextButton(onClick={dialog=null}){Text("Verstanden")}})
+        }
+    }
+}
+@Composable private fun Page(title: String,subtitle: String,content: @Composable ColumnScope.()->Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        Text(title,fontSize=27.sp,fontWeight=FontWeight.SemiBold)
+        Text(subtitle,color=muted,fontSize=13.sp,lineHeight=20.sp)
+        content(); Spacer(Modifier.height(10.dp))
+    }
+}
+@Composable private fun InfoCard(title: String,text: String,icon: ImageVector=Icons.Outlined.Shield) {
+    Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Row(Modifier.padding(18.dp),horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+        Icon(icon,null,tint=blue,modifier=Modifier.size(22.dp))
+        Column { Text(title,fontWeight=FontWeight.SemiBold,fontSize=14.sp); Spacer(Modifier.height(6.dp));Text(text,color=muted,fontSize=12.sp,lineHeight=19.sp) }
+    } }
+}
+@Composable private fun Chat(s: UiState,vm: JarvisViewModel,onMic: ()->Unit,onHistory: ()->Unit,onMemory: (Message)->Unit,onAction: (String)->Unit,onModel: ()->Unit) {
+    val list=rememberLazyListState()
+    LaunchedEffect(s.messages.size,s.streamed.length) { if(list.layoutInfo.totalItemsCount>0) list.scrollToItem(list.layoutInfo.totalItemsCount-1) }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
+            var modes by remember { mutableStateOf(false) }
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick={modes=true}) { Text(s.mode); Icon(Icons.Outlined.ExpandMore,null) }
+                DropdownMenu(expanded=modes,onDismissRequest={modes=false}) { listOf("Gespräch","Lernen","Coach","Gewohnheiten").forEach { DropdownMenuItem(text={Text(it)},onClick={vm.mode(it);modes=false}) } }
+            }
+            IconButton(onClick=onHistory){Icon(Icons.Outlined.History,"Gesprächsarchiv")}
+            IconButton(onClick=vm::newChat,enabled=!s.busy){Icon(Icons.Outlined.Add,"Neues Gespräch")}
+        }
+        LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            if(s.messages.isEmpty()) item {
+                Column(verticalArrangement=Arrangement.spacedBy(18.dp)) {
+                    Text("Raum für deine\nGedanken.",fontSize=36.sp,lineHeight=43.sp,fontWeight=FontWeight.Light)
+                    Text("Denken. Lernen. Erinnern.\nPrivat auf deinem Smartphone.",color=muted,fontSize=15.sp,lineHeight=24.sp)
+                    if(s.model.isBlank()) {
+                        InfoCard("Dein Modell fehlt noch","Importiere ein GGUF-Instruct-Modell. Erst dann kann JARVIS echte Antworten erzeugen.",Icons.Outlined.Memory)
+                        Button(onClick=onModel,shape=RoundedCornerShape(12.dp)){Text("Modell einrichten")}
+                    }
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        SuggestionChip(onClick={vm.mode("Lernen");vm.draft("Hilf mir, ein Lernziel zu formulieren. Stelle mir zuerst eine Frage.")},label={Text("Lernen",fontSize=12.sp)})
+                        SuggestionChip(onClick={vm.mode("Coach");vm.draft("Prüfe meine Argumentation: ")},label={Text("Reflektieren",fontSize=12.sp)})
+                    }
+                    val tasks=s.tasks.filter { !it.done }.take(2)
+                    if(tasks.isNotEmpty()) { Text("ALS NÄCHSTES",fontSize=10.sp,letterSpacing=2.sp,color=muted); tasks.forEach { Text("${it.local.replace('T',' ')} · ${it.title}",fontSize=13.sp) } }
+                }
+            }
+            items(s.messages,key={it.id}) { m ->
+                Column(Modifier.fillMaxWidth(),horizontalAlignment=if(m.role=="user") Alignment.End else Alignment.Start) {
+                    Text(if(m.role=="user") "DU" else "JARVIS",fontSize=9.sp,color=blue,letterSpacing=2.sp,modifier=Modifier.padding(bottom=7.dp))
+                    Surface(color=if(m.role=="user") Color(0xFF1C3048) else panel,shape=shape) {
+                        Column(Modifier.padding(16.dp)) {
+                            androidx.compose.foundation.text.selection.SelectionContainer { Text(m.text,fontSize=15.sp,lineHeight=24.sp) }
+                            Row {
+                                IconButton(onClick={onMemory(m)},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.BookmarkBorder,"Im Gedächtnis speichern",modifier=Modifier.size(16.dp),tint=muted)}
+                                if(m.role=="assistant") {
+                                    IconButton(onClick={vm.speak(m.text)},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.VolumeUp,"Offline vorlesen",modifier=Modifier.size(16.dp),tint=muted)}
+                                    val candidate=m.text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                                    if(candidate.startsWith("{") && candidate.endsWith("}")) TextButton(onClick={onAction(candidate)},enabled=!s.busy){Text("Aktion prüfen",fontSize=11.sp)}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if(s.streamed.isNotEmpty()) item { Surface(color=panel,shape=shape) { Text(s.streamed,Modifier.padding(16.dp),lineHeight=24.sp) } }
+            if(s.sources.isNotEmpty()) item { Column(verticalArrangement=Arrangement.spacedBy(6.dp)) { Text("ABGERUFENE QUELLEN",fontSize=10.sp,color=blue,letterSpacing=1.sp);s.sources.forEach { Text(it.citation,color=muted,fontSize=11.sp) } } }
+        }
+        Row(Modifier.padding(horizontal=14.dp,vertical=10.dp).fillMaxWidth(),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value=s.draft,onValueChange=vm::draft,modifier=Modifier.weight(1f),placeholder={Text("Was beschäftigt dich?",fontSize=13.sp)},shape=RoundedCornerShape(22.dp),maxLines=5,enabled=!s.busy)
+            FilledTonalIconButton(onClick=onMic,enabled=!s.busy||s.recording,modifier=Modifier.size(45.dp)) { Icon(if(s.recording) Icons.Outlined.Stop else Icons.Outlined.Mic,"Sprache aufnehmen / Aufnahme beenden") }
+            FilledIconButton(onClick=vm::send,enabled=!s.busy&&s.draft.isNotBlank(),modifier=Modifier.size(45.dp)){Icon(Icons.Outlined.ArrowUpward,"Senden")}
+        }
+    }
+}
+@Composable private fun MemoryScreen(s: UiState,vm: JarvisViewModel,onOpenChat: (Long)->Unit,onAdd: ()->Unit,onEdit: (Memory)->Unit) {
+    Page("Gedächtnis","Du entscheidest, was JARVIS behalten soll. Einträge werden bei passenden Fragen lokal abgerufen.") {
+        Button(onClick=onAdd,enabled=!s.busy){Icon(Icons.Outlined.Add,null);Text("Eintrag hinzufügen")}
+        var query by remember { mutableStateOf("") }
+        OutlinedTextField(query,{query=it},label={Text("Gedächtnis & Archiv durchsuchen")},modifier=Modifier.fillMaxWidth(),trailingIcon={IconButton(onClick={vm.search(query)},enabled=!s.busy){Icon(Icons.Outlined.Search,"Suchen")}})
+        s.memories.filter { query.isBlank()||it.text.contains(query,true) }.forEach { m ->
+            Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
+                Text(m.kind.uppercase(),color=blue,fontSize=10.sp,letterSpacing=1.sp)
+                Text(m.text,Modifier.padding(vertical=10.dp),lineHeight=22.sp)
+                Text(m.source?.let { "Quelle: Gesprächsnachricht #$it" } ?: "Manuell gespeichert",fontSize=10.sp,color=muted)
+                Row { TextButton(onClick={onEdit(m)},enabled=!s.busy){Text("Bearbeiten")};TextButton(onClick={vm.deleteMemory(m.id)},enabled=!s.busy){Text("Löschen")} }
+            } }
+        }
+        if(s.memories.isEmpty()) InfoCard("Noch nichts gespeichert","Speichere Ziele, Projekte oder Gesprächsausschnitte über das Lesezeichen im Chat.",Icons.Outlined.BookmarkBorder)
+        s.searchResults.forEach { m -> TextButton(onClick={onOpenChat(m.conversation)}) { Text("Archiv #${m.conversation}: ${m.text.take(220)}") } }
+    }
+}
+@Composable private fun TasksScreen(s: UiState,vm: JarvisViewModel,onAdd: ()->Unit,onEdit: (Task)->Unit,onNotify: ()->Unit,onExact: ()->Unit) {
+    Page("Aufgaben","Erinnerungen funktionieren auch ohne geladenes KI-Modell. Inhalte bleiben auf dem Sperrbildschirm verborgen.") {
+        Button(onClick=onAdd,enabled=!s.busy){Icon(Icons.Outlined.Add,null);Text("Erinnerung erstellen")}
+        Row { TextButton(onClick=onNotify){Text("Benachrichtigungen",fontSize=12.sp)};TextButton(onClick=onExact){Text("Exakte Alarme",fontSize=12.sp)} }
+        if(!Reminders.exact(LocalContext.current)) InfoCard("Exakte Alarme nicht erlaubt","Erinnerungen können verspätet erscheinen. Erlaube exakte Alarme in Android. Bei erzwungenem App-Stopp bleiben Alarme bis zum nächsten Öffnen aus.",Icons.Outlined.Schedule)
+        if(s.tasks.isEmpty()) InfoCard("Ein freier Kopf","Erstelle eine Aufgabe mit Datum, Uhrzeit und optionaler Wiederholung.",Icons.Outlined.CheckCircleOutline)
+        s.tasks.forEach { task -> Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+            Checkbox(checked=task.done,onCheckedChange={if(!task.done) vm.taskDone(task.id)},enabled=!s.busy&&!task.done)
+            Column(Modifier.weight(1f)) { Text(task.title,fontWeight=FontWeight.Medium);Text("${task.local.replace('T',' ')} · ${task.zone}",fontSize=11.sp,color=muted);Text("${task.category} · ${mapOf("none" to "einmalig","daily" to "täglich","weekly" to "wöchentlich")[task.repeat]}",fontSize=11.sp,color=muted) }
+            IconButton(onClick={onEdit(task)},enabled=!s.busy){Icon(Icons.Outlined.Edit,"Aufgabe bearbeiten")}
+            IconButton(onClick={vm.deleteTask(task.id)},enabled=!s.busy){Icon(Icons.Outlined.DeleteOutline,"Aufgabe löschen")}
+        } } }
+    }
+}
+@Composable private fun LibraryScreen(s: UiState,vm: JarvisViewModel,onImport: ()->Unit) {
+    Page("Bibliothek","PDF und TXT lokal durchsuchen. Passende Textstellen werden vor einer KI-Antwort abgerufen; Seitenangaben kommen aus dem Dokument.") {
+        Button(onClick=onImport,enabled=!s.busy){Icon(Icons.Outlined.UploadFile,null);Text("Dokument importieren")}
+        var query by remember { mutableStateOf("") }
+        OutlinedTextField(query,{query=it},label={Text("Textstellen suchen")},modifier=Modifier.fillMaxWidth(),trailingIcon={IconButton(onClick={vm.search(query)},enabled=!s.busy){Icon(Icons.Outlined.Search,"Suchen")}})
+        s.documents.forEach { (id,title) -> Surface(color=panel,shape=shape) { Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Description,null,tint=blue);Text(title,Modifier.weight(1f).padding(12.dp),fontSize=14.sp); IconButton(onClick={vm.deleteDocument(id)},enabled=!s.busy){Icon(Icons.Outlined.DeleteOutline,"Dokument löschen")}
+        } } }
+        if(s.documents.isEmpty()) InfoCard("Dein Wissen, bei dir","Importierte Texte liegen ausschließlich in der verschlüsselten Datenbank. Bild-PDFs benötigen OCR; OCR ist noch nicht enthalten.",Icons.Outlined.MenuBook)
+        s.sources.forEach { InfoCard(it.citation,it.text,Icons.Outlined.FormatQuote) }
+    }
+}
+@Composable private fun LearningScreen(s: UiState,vm: JarvisViewModel,onAdd: ()->Unit,onChat: ()->Unit) {
+    Page("Lernen","Active Recall und Wiederholungen. Die Bewertung deiner Lernkarten ist eine Selbstbewertung, kein objektiver Leistungsnachweis.") {
+        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) { Button(onClick=onChat){Text("Lernassistent")};OutlinedButton(onClick=onAdd,enabled=!s.busy){Text("Neue Karte")} }
+        val due=s.cards.count { it.due<=System.currentTimeMillis() }
+        InfoCard("$due Karten fällig · ${s.cards.size} insgesamt","Wiederholung nach 1, 3, 7, 14 und 30 Tagen. Bei einer Wissenslücke beginnt die Karte erneut.",Icons.Outlined.School)
+        s.cards.forEach { card -> var reveal by remember(card.id,card.due) { mutableStateOf(false) }
+            Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text(card.question,fontWeight=FontWeight.Medium)
+                Text(if(card.due<=System.currentTimeMillis()) "Jetzt fällig" else "Nächste Wiederholung: ${Instant.ofEpochMilli(card.due).atZone(ZoneId.systemDefault()).toLocalDate()}",color=blue,fontSize=11.sp)
+                if(reveal) { Text(card.answer,color=muted);Row { TextButton(onClick={vm.review(card,false)},enabled=!s.busy){Text("Noch unsicher")};TextButton(onClick={vm.review(card,true)},enabled=!s.busy){Text("Gewusst")} } }
+                else TextButton(onClick={reveal=true}){Text("Antwort zeigen")}
+                TextButton(onClick={vm.deleteCard(card.id)},enabled=!s.busy){Text("Karte löschen",fontSize=11.sp)}
+            } }
+        }
+    }
+}
+@Composable private fun SettingsScreen(s: UiState,vm: JarvisViewModel,onModel: ()->Unit,onSpeech: (String)->Unit,onExport: ()->Unit,onDelete: ()->Unit,onHelp: ()->Unit,onLicenses: ()->Unit) {
+    var context by remember(s.context) { mutableStateOf(s.context.toString()) }
+    var threads by remember(s.threads) { mutableStateOf(s.threads.toString()) }
+    var temp by remember(s.temperature) { mutableStateOf(s.temperature.toString()) }
+    var tokens by remember(s.maxTokens) { mutableStateOf(s.maxTokens.toString()) }
+    var prompt by remember(s.system) { mutableStateOf(s.system) }
+    Page("Einstellungen","Keine Internetberechtigung. Keine Konten. Keine Cloud. Private Inhalte werden mit SQLCipher und einem Keystore-geschützten Schlüssel gespeichert.") {
+        InfoCard(if(s.model.isBlank()) "Noch kein GGUF importiert" else "GGUF im privaten Speicher",if(s.model.isBlank()) "Empfohlen: Qwen3.5-4B Instruct Q4_K_M. Modell separat auf das Gerät übertragen." else "Das Modell wird beim Senden geladen. CPU-Inferenz, 4096 Tokens als Ausgangspunkt.",Icons.Outlined.Memory)
+        Row { Button(onClick=onModel,enabled=!s.busy){Text("GGUF importieren")};TextButton(onClick=vm::releaseModel,enabled=!s.busy){Text("RAM freigeben")} }
+        TextButton(onClick=onHelp){Text("Modell- und Sprachanleitung")}
+        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(context,{context=it},label={Text("Kontext (1024–8192)",fontSize=11.sp)},modifier=Modifier.weight(1f),singleLine=true)
+            OutlinedTextField(threads,{threads=it},label={Text("Threads (1–8)",fontSize=11.sp)},modifier=Modifier.weight(1f),singleLine=true)
+        }
+        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(temp,{temp=it},label={Text("Temperatur (0–2)",fontSize=11.sp)},modifier=Modifier.weight(1f),singleLine=true)
+            OutlinedTextField(tokens,{tokens=it},label={Text("Antworttokens",fontSize=11.sp)},modifier=Modifier.weight(1f),singleLine=true)
+        }
+        OutlinedTextField(prompt,{prompt=it},label={Text("Systemprompt · Basis v1")},modifier=Modifier.fillMaxWidth(),minLines=5,maxLines=10)
+        Button(onClick={val c=context.toIntOrNull();val t=threads.toIntOrNull();val f=temp.replace(',','.').toFloatOrNull();val n=tokens.toIntOrNull();if(c!=null&&t!=null&&f!=null&&n!=null) vm.saveSettings(c,t,f,n,prompt) else vm.notice("Bitte gültige Zahlen eintragen")},enabled=!s.busy){Text("Einstellungen speichern")}
+        HorizontalDivider(color=panel)
+        Text("Offline-Sprache",fontSize=19.sp,fontWeight=FontWeight.Medium)
+        Text("Sherpa-ONNX ist eingebaut. Sprachmodelle müssen separat als ZIP importiert werden. Die Mikrofontaste sendet erkannten Text erst nach deiner Prüfung.",fontSize=12.sp,color=muted,lineHeight=20.sp)
+        OutlinedButton(onClick={onSpeech("asr")},enabled=!s.busy){Text("Whisper-ZIP importieren (Deutsch)")}
+        OutlinedButton(onClick={onSpeech("tts")},enabled=!s.busy){Text("VITS/Piper-ZIP importieren")}
+        HorizontalDivider(color=panel)
+        val activity=LocalActivity.current as? MainActivity
+        var appLock by remember { mutableStateOf(activity?.lockEnabled()==true) }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("App mit Biometrie / Gerätesperre schützen",Modifier.weight(1f),fontSize=13.sp)
+            Switch(checked=appLock,onCheckedChange={ enabled -> activity?.changeLock(enabled) { appLock=it } })
+        }
+        Text("Deine Daten",fontSize=19.sp,fontWeight=FontWeight.Medium)
+        OutlinedButton(onClick=onExport,enabled=!s.busy){Text("Alle Inhalte als JSON exportieren")}
+        TextButton(onClick=onDelete,enabled=!s.busy){Text("Alle lokalen Inhalte löschen",color=MaterialTheme.colorScheme.error)}
+        TextButton(onClick=onLicenses){Text("Open-Source-Lizenzen")}
+        Text("JARVIS 0.1.0 · arm64-v8a\nGeräteprüfung auf dem Galaxy S24 Ultra steht noch aus. Keine Modelle enthalten.",fontSize=10.sp,color=muted)
+    }
+}
+@Composable private fun Confirm(title: String,text: String,onDismiss: ()->Unit,label: String="Löschen",confirm: ()->Unit) {
+    AlertDialog(onDismissRequest=onDismiss,title={Text(title)},text={Text(text)},confirmButton={TextButton(onClick=confirm){Text(label)}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
+}
+@Composable private fun MemoryDialog(initial: String,initialKind: String,source: Long?,onDismiss: ()->Unit,onSave: (String,String)->Unit) {
+    var text by remember { mutableStateOf(initial) };var kind by remember { mutableStateOf(initialKind) }
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Gedächtnis bearbeiten")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(text,{text=it},label={Text("Information")},minLines=3,maxLines=8)
+        OutlinedTextField(kind,{kind=it},label={Text("Art: Fakt / Ziel / Projekt / Entscheidung")})
+        Text(source?.let { "Quelle: Gesprächsnachricht #$it" } ?: "Quelle: manuell",color=muted,fontSize=11.sp)
+        Text("Prüfe mögliche Widersprüche. Speichere nur, was JARVIS später verwenden soll.",fontSize=12.sp,color=muted)
+    }},confirmButton={TextButton(onClick={onSave(text,kind)},enabled=text.isNotBlank()){Text("Speichern")}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
+}
+@Composable private fun TaskDialog(json: String,onDismiss: ()->Unit,initialCategory: String="Allgemein",onSave: (String,String)->Unit) {
+    val initial=remember(json) { runCatching { ReminderAction.parse(json,Instant.MIN) }.getOrNull() }
+    var title by remember { mutableStateOf(initial?.title ?: "") }
+    var date by remember { mutableStateOf((initial?.local?.toLocalDate() ?: LocalDate.now().plusDays(1)).toString()) }
+    var time by remember { mutableStateOf(initial?.local?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "17:00") }
+    var zone by remember { mutableStateOf(initial?.zone?.id ?: ZoneId.systemDefault().id) }
+    var repeat by remember { mutableStateOf(initial?.repeat ?: "none") }
+    var category by remember { mutableStateOf(initialCategory) }
+    var error by remember { mutableStateOf(if(json.isNotBlank()&&initial==null) "Modellvorschlag ungültig. Keine Aktion ausgeführt; bitte Termin selbst eintragen." else "") }
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Erinnerung bestätigen")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(title,{title=it},label={Text("Aufgabe")},maxLines=3)
+        OutlinedTextField(date,{date=it},label={Text("Datum · JJJJ-MM-TT")},singleLine=true)
+        OutlinedTextField(time,{time=it},label={Text("Uhrzeit · HH:mm")},singleLine=true)
+        OutlinedTextField(zone,{zone=it},label={Text("Zeitzone · z. B. Europe/Berlin")},singleLine=true)
+        OutlinedTextField(category,{category=it},label={Text("Kategorie")},singleLine=true)
+        Row { listOf("none" to "Einmal","daily" to "Täglich","weekly" to "Wöchentlich").forEach { (key,label) -> FilterChip(selected=repeat==key,onClick={repeat=key},label={Text(label,fontSize=10.sp)}) } }
+        Text("Die Uhrzeit bleibt an die eingetragene Zeitzone gebunden. Prüfe Datum und Zone vor dem Speichern.",fontSize=11.sp,color=muted)
+        if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,fontSize=11.sp)
+    }},confirmButton={TextButton(onClick={
+        val j=JSONObject().put("action","reminder").put("title",title).put("localDateTime","${date}T${time}").put("zone",zone).put("repeat",repeat).toString()
+        try { ReminderAction.parse(j); onSave(j,category) } catch(e: Exception) { error=e.message ?: "Bitte Datum und Uhrzeit prüfen" }
+    }){Text("Geprüft · Speichern")}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
+}
+@Composable private fun CardDialog(onDismiss: ()->Unit,onSave: (String,String)->Unit) {
+    var q by remember { mutableStateOf("") };var a by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Neue Lernkarte")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(q,{q=it},label={Text("Frage / Active Recall")},minLines=2,maxLines=5)
+        OutlinedTextField(a,{a=it},label={Text("Überprüfte Antwort")},minLines=3,maxLines=6)
+    }},confirmButton={TextButton(onClick={onSave(q,a)},enabled=q.isNotBlank()&&a.isNotBlank()){Text("Speichern")}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
+}
+private const val HELP="""1 · GGUF-Modell
+Lade auf einem Entwicklungsrechner ein vertrauenswürdiges Qwen3.5-4B-Instruct-GGUF in Q4_K_M herunter. Prüfe den SHA-256-Wert des Anbieters. Es muss ein vollständiges Textmodell mit Chattemplate sein, kein mmproj und keine einzelne Datei eines Split-Modells.
+Übertrage die Datei per USB auf dein Smartphone. Wähle „GGUF importieren“. Für das Modell und die Kopie im privaten App-Speicher wird ausreichend freier Speicher benötigt. Die App lädt nichts herunter.
+Starte mit 4096 Kontexttokens, 6 Threads und 512 Antworttokens. Bei Speichermangel Kontext oder Modellgröße reduzieren. Längere Chats können den Kontext füllen; starte dann ein neues Gespräch. Das Archiv bleibt erhalten. Nur die letzten 24 Nachrichten werden übergeben. Die Berechnung endet beim Verlassen der App.
+
+2 · Spracheingabe
+Sherpa-ONNX 1.12.20 unterstützt lokale Whisper-Modelle. Bereite ein multilingual-whisper-tiny/base-Paket nach der Sherpa-Dokumentation vor. ZIP-Inhalt in einem Ordner: encoder.int8.onnx, decoder.int8.onnx, tokens.txt. Falls die Originalnamen Modellpräfixe enthalten, benenne die beiden ONNX-Dateien entsprechend um. Englische .en-Modelle sind nicht für Deutsch geeignet. ZIP importieren, Mikrofon erlauben, Aufnahme starten und erneut tippen zum Beenden (maximal 45 Sekunden). Den erkannten Text vor dem Senden prüfen.
+
+3 · Sprachausgabe
+Importiere ein deutsches, für Sherpa-ONNX aufbereitetes VITS/Piper-Paket als ZIP. Im selben Ordner: model.onnx, tokens.txt und espeak-ng-data/. Ein beliebiges Piper-ONNX allein reicht nicht. Beachte die eigene Lizenz des Stimm-Modells. Vorlesen startet über das Lautsprechersymbol, Stopp beendet es.
+
+4 · Aufgaben und Quellen
+Erlaube Benachrichtigungen und gegebenenfalls exakte Alarme. Samsung kann bei Energiesparregeln Ausführungen verzögern. Nach erzwungenem Stopp die App erneut öffnen. Aufgaben ohne exakte Berechtigung nutzen einen ungenauen Alarm und WorkManager als Fallback.
+PDF- und TXT-Text wird verschlüsselt gespeichert. Gescannten PDFs fehlt oft eine Textebene; OCR ist noch nicht enthalten. Angezeigte Fundstellen belegen nur den importierten Text, nicht automatisch die Richtigkeit einer KI-Antwort.
+
+5 · Schutz und Grenzen
+Android-Backups und Geräteübertragung sind ausgeschlossen. Screenshots sind gesperrt. Der JSON-Export ist absichtlich unverschlüsselt; wähle einen sicheren lokalen Ort. Die Dateiauswahl kann auch Anbieter anderer installierter Apps anzeigen: Wähle für vollständig lokale Abläufe den Gerätespeicher. Es gibt keinen Cloud-Fallback, keine Websuche und keine automatische Ausführung von Modellaktionen.
+Diese erste Version muss mit deinem Modell und deinen Sprachpaketen auf dem S24 Ultra getestet werden. Automatische Faktenextraktion, automatische Lernbewertung, morgendliche Übersichten, Abendreflexionsalarme, semantische Suche, OCR und Wake Word sind noch nicht implementiert.
+"""

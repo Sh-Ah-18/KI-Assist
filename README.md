@@ -1,1 +1,91 @@
-# KI-Assist
+# KI-Assist · JARVIS für Android
+
+Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp-JNI-Anbindung. Keine Internetberechtigung, kein Backend, keine Cloud-APIs, kein Konto und keine simulierten Antworten. Zielgerät: Samsung Galaxy S24 Ultra, Snapdragon 8 Gen 3, arm64-v8a.
+
+Dies ist die erste implementierte Version (0.1.0), **noch nicht die vollständige Produktbeschreibung**. Insbesondere Geräteleistung, Sprachen und Erinnerungszustellung müssen auf dem S24 Ultra abgenommen werden. Der tatsächliche Prüfstand steht in [docs/VALIDATION.md](docs/VALIDATION.md).
+
+## Downloads
+
+Die Dateien sind ohne Zugriff auf die Cloud-Arbeitsumgebung direkt auf GitHub erhältlich:
+
+- [Signierte APK für Android / ARM64 herunterladen](https://github.com/Sh-Ah-18/KI-Assist/releases/download/v0.1.0/JARVIS-0.1.0-arm64.apk)
+- [Vollständiges Quellcodearchiv mit llama.cpp und Sherpa-AAR](https://github.com/Sh-Ah-18/KI-Assist/releases/download/v0.1.0/JARVIS-Quellcode.zip)
+- [SHA-256-Prüfsummen](https://github.com/Sh-Ah-18/KI-Assist/releases/download/v0.1.0/SHA256SUMS.txt)
+- [Release-Seite mit Prüfstand und Grenzen](https://github.com/Sh-Ah-18/KI-Assist/releases/tag/v0.1.0)
+
+Die APK enthält keine Modellgewichte. Nach der Installation eine lokale GGUF-Datei unter **Optionen → GGUF importieren** auswählen. Diese Vorabversion umfasst noch nicht alle Funktionen der Produktbeschreibung; ein erfolgreicher S24-Ultra-Gerätetest wurde nicht behauptet.
+
+## APK installieren
+
+1. `JARVIS-0.1.0-arm64.apk` auf das Telefon kopieren und öffnen.
+2. Androids Installation aus dieser Quelle erlauben. Samsung Auto Blocker kann die Installation blockieren; eine Änderung dieser Geräteeinstellung liegt beim Nutzer.
+3. Die APK ist für diese Lieferung selbst signiert, kein Play-Store-Release. Für zukünftige Updates ist derselbe Signaturschlüssel nötig. Der private Schlüssel ist **nicht** im Quellcodearchiv oder in der APK enthalten.
+4. In **Optionen → GGUF importieren** eine lokale Modelldatei auswählen. Die APK enthält kein LLM und keine Sprachmodelle.
+5. Für den ersten Funktionstest den Flugmodus aktivieren. Ein Modell wird nicht automatisch heruntergeladen.
+
+## Implementierte Funktionen
+
+- Dunkle Material-3-Oberfläche mit Chat, Gedächtnis, Aufgaben, Bibliothek, Lernen und Einstellungen.
+- GGUF-Import über SAF mit Größen-/Speicherprüfung, temporärer Kopie, SHA-256-Dateinamen und atomarer Übernahme; kein Überschreiben des bisherigen Modells während des Kopierens.
+- Echte CPU-Inferenz mit llama.cpp, GGUF-Metadaten, modellseitigem Jinja-Chattemplate, UTF-8-Tokenstreaming, Abbruch, serialisierter Engine, Kontext-/Thread-/Temperatur-/Antwortlängen-Einstellung und Entladen.
+- Qwen3.5-Architektur im festgeschriebenen llama.cpp-Stand enthalten. Textmodus; keine Bild-/mmproj-Verarbeitung.
+- Persistente Chats und Archivsuche. Gesprächsauswahl, Löschen und JSON-Export.
+- SQLCipher verschlüsselt Chat, Gedächtnis, Aufgaben, Dokumenttext, FTS-Indizes, Lernkarten und Prompt. Zufälliger 256-Bit-Datenbankschlüssel, mit AES-GCM durch Android Keystore umhüllt. Keine Klartext-Fallbackdatenbank.
+- Manuell überprüfbare, bearbeitbare Gedächtniseinträge mit Verweis auf die Ursprungsnachricht; passende Einträge werden über begrenzten Wortabgleich in den Kontext aufgenommen.
+- Aufgaben erstellen, bearbeiten, erledigen, löschen und täglich/wöchentlich wiederholen. Validierte JSON-Vorschläge führen erst nach expliziter Bestätigung zur App-Aktion.
+- Enge deterministische deutsche Datumsgrammatik: `Erinnere mich morgen um 17 Uhr daran, Datenstrukturen zu lernen.` Auch `heute`, `übermorgen` oder ISO-Datum. Diese Funktion braucht kein LLM. Unklare Angaben lösen keine automatische Erinnerung aus.
+- AlarmManager mit exakten Alarmen, wenn erlaubt, sonst ungenauer Alarm; WorkManager als verzögerter Fallback. Wiederherstellung nach Neustart/Zeitänderung, doppelte Auslieferung unterdrückt.
+- Push-to-Talk (maximal 45 Sekunden) mit Sherpa-ONNX Whisper. Erkannten Text vor dem Senden prüfen. Sherpa-VITS/Piper-Sprachausgabe mit Stopp. Separate lokale Modellpakete erforderlich; siehe Modellanleitung.
+- PDF-/UTF-8-TXT-Import, echte PDF-Seitennummern, verschlüsselte FTS5-Abschnitte, begrenzter Kontextabruf und Quellenreferenzen. Bild-PDFs werden als OCR-Fall erkannt.
+- Lernkarten mit Selbstbewertung und Wiederholungsintervallen; promptbasierter Lern-, Kommunikationscoach- und Gewohnheitsmodus.
+- Optionaler Schutz per Android-Biometrie/Gerätesperre, Screenshot-Schutz, deaktiviertes Cloud-Backup und ausgeschlossene Geräteübertragung.
+- Vollständiger eigener Inhalts-Export als bewusst unverschlüsselte JSON-Datei; Löschen von lokalen Inhalten und importierten Modellen.
+
+## Bewusste Grenzen / noch offen
+
+- Kein automatisches Extrahieren und Zusammenführen persönlicher Fakten, keine automatische Widerspruchsdatenbank. Änderungen erfolgen überprüfbar durch den Nutzer.
+- Kein automatischer Lernplan-/Projektfortschritts-Tracker und keine objektive Lernbewertung. Lernpläne und sokratische Fragen entstehen im LLM-Chat; Kartenbewertungen sind Selbstberichte.
+- Keine automatische Morgenübersicht oder Abendreflexionsplanung. Normale wiederkehrende Aufgaben sind möglich.
+- Keine OCR, Embeddings, Vektordatenbank, Wake Words, Websuche, Cloud-Fallbacks oder Bildinferenz.
+- Der Kontext ist begrenzt: letzte 24 Nachrichten plus maximal drei Dokumentabschnitte und bis zu sechs passende Gedächtniseinträge. Passt das tokenisierte Ergebnis nicht, meldet die Engine dies statt heimlich Teile abzuschneiden. Ein neues Gespräch entlastet den Kontext; das Archiv bleibt bestehen.
+- Dokumentimport maximal 40 MB / 1500 Seiten; Text wird in 1600-Zeichen-Abschnitte geteilt. Kapitelüberschriften bleiben nur als Teil des extrahierten Texts erhalten.
+- Erinnerungen behalten ihre ausdrücklich gespeicherte Zeitzone. Wiederkehrende Termine in einer DST-Lücke werden vorwärts verschoben; im doppelten Herbstzeitraum gilt die frühere Ausführung. Einmalige mehrdeutige Zeiten werden abgelehnt.
+- Bei deaktivierten Benachrichtigungen bleibt der Termin sichtbar. Android Force Stop verhindert Alarme bis zum erneuten Öffnen. Energiesparregeln können Zustellung verzögern.
+- Sprachmodelle und die tatsächliche Sprachqualität sind auf einem Android-Gerät separat zu prüfen. ZIP-Schemata sind bewusst eingeschränkt.
+- Kein Signatur-/Hashvergleich gegen einen externen Modellkatalog in der App: der Nutzer prüft den Anbieter-Hash vor dem Übertragen. Der berechnete Importhash dient der lokalen Dateiintegrität/-identität.
+- Kein Import eines JSON-Exports. Keystore-gebundene Datenbankdateien lassen sich nicht einfach auf ein anderes Gerät kopieren. Vor Zurücksetzen/Deinstallieren Inhalte exportieren.
+
+## Build
+
+Voraussetzungen: JDK 17 oder 21, Android SDK Platform 36, Build Tools 35.0.0/AGP-Autoinstallation, NDK `28.0.13004108`, CMake `3.31.6`. Gradle `8.13`, AGP `8.13.2`, Kotlin/Compose-Compiler `2.1.20` sind gepinnt. AndroidX-Versionen sind ein kompatibler, hier gebauter Satz; nicht jede Einzelkomponente ist die jeweils neueste Veröffentlichung. SQLCipher `4.20.0` ist auf dem zum Bau verfügbaren aktuellen Stand.
+
+```bash
+# Android SDK bereits installiert; Pfade für deinen Rechner setzen.
+export JAVA_HOME=/pfad/zum/jdk
+export ANDROID_HOME=/pfad/zum/android-sdk
+sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.0.13004108' 'cmake;3.31.6'
+./scripts/fetch-dependencies.sh
+# Optional: sdk.dir=/pfad/zum/android-sdk in lokaler local.properties
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+./gradlew :app:assembleRelease
+```
+
+`assembleRelease` erstellt absichtlich eine **unsignierte** APK. Eigenen Keystore außerhalb des Repositorys erzeugen, `zipalign` und `apksigner sign` verwenden. Die fertige gelieferte APK wurde separat signiert. Der Wrapper prüft den offiziellen Gradle-SHA-256. Die Sherpa-AAR ist im Archiv enthalten und ihr SHA-256 ist gepinnt. llama.cpp-Quellen sind im vollständigen Quellcodearchiv enthalten; alternativ lädt das Skript den exakten Commit über HTTPS. Es werden keine Trust-/TLS-Prüfungen deaktiviert.
+
+Für einen x86_64-Emulator: `./gradlew -PtestX86 :app:assembleDebug :app:connectedDebugAndroidTest`. Diese Test-APK ist nicht die arm64-Download-APK. Release immer **ohne** `-PtestX86` bauen. Die optionale Buildvariable existiert nur für Entwicklungstests.
+
+## Projektstruktur
+
+- `ui/`: Compose, ViewModel und StateFlow; kein Netzwerkzugriff.
+- `inference/`: serialisierte Engine und JNI-Grenze; `cpp/` enthält den echten llama.cpp-Aufruf.
+- `data/`: Keystore, SQLCipher, SAF-/PDF-/Modellimporte.
+- `domain/`: Datums-/Wiederholungslogik, striktes Aktionsschema, Datenmodelle, Lernkartenintervalle.
+- `reminders/`: AlarmManager, Receiver und WorkManager-Fallback.
+- `speech/`: Sherpa-ONNX, Mikrofonaufnahme im RAM und AudioTrack.
+- `assets/system-v1.txt`: zentraler versionierter Basis-Systemprompt. Nutzereinstellungen werden verschlüsselt gespeichert.
+
+Schema-Version 1 wird transaktional angelegt. Höhere unbekannte Versionen werden nicht destruktiv zurückgesetzt. Vor der Einführung von Schema 2 muss eine nichtdestruktive Migration mit Tests hinzugefügt werden.
+
+[Modellimport](docs/MODELS.md) · [Berechtigungen und Datenschutz](docs/PRIVACY.md) · [S24-Ultra-Testplan](docs/DEVICE_TEST_PLAN.md) · [Abhängigkeiten/Lizenzen](docs/DEPENDENCIES.md)
+
+Die Signatur dieser Lieferung liegt nur im privaten Workspace-Verzeichnis `/workspace/shared/jarvis-signing`, außerhalb des Quellcodearchivs. Für signaturkompatible Updates dieses Verzeichnis separat sicher aufbewahren; es wird nicht in einer öffentlichen Repository-Datei oder im Downloadarchiv veröffentlicht. Ein neuer eigener Schlüssel kann eine bereits anders signierte App nicht ohne vorherige Deinstallation ersetzen; vorher exportieren.
