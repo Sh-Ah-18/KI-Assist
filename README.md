@@ -2,22 +2,26 @@
 
 Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp-JNI-Anbindung. Keine Internetberechtigung, kein Backend, keine Cloud-APIs, kein Konto und keine simulierten Antworten. Zielgerät: Samsung Galaxy S24 Ultra, Snapdragon 8 Gen 3, arm64-v8a.
 
-Dies ist die erste implementierte Version (0.1.0), **noch nicht die vollständige Produktbeschreibung**. Insbesondere Geräteleistung, Sprachen und Erinnerungszustellung müssen auf dem S24 Ultra abgenommen werden. Der tatsächliche Prüfstand steht in [docs/VALIDATION.md](docs/VALIDATION.md).
+Dies ist die erste implementierte Version mit Startkorrektur (0.1.1), **noch nicht die vollständige Produktbeschreibung**. Insbesondere Geräteleistung, Sprachen und Erinnerungszustellung müssen auf dem S24 Ultra abgenommen werden. Der tatsächliche Prüfstand steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
 ## Downloads
 
 Die Dateien sind ohne Zugriff auf die Cloud-Arbeitsumgebung direkt auf GitHub erhältlich:
 
-- [Signierte APK für Android / ARM64 herunterladen](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.0/downloads/JARVIS-0.1.0-arm64.apk)
-- [Vollständiges Quellcodearchiv mit llama.cpp und Sherpa-AAR](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.0/downloads/JARVIS-Quellcode.zip)
-- [SHA-256-Prüfsummen](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.0/downloads/SHA256SUMS.txt)
-- [Release-Seite mit Prüfstand und Grenzen](https://github.com/Sh-Ah-18/KI-Assist/releases/tag/v0.1.0)
+- [Signierte APK für Android / ARM64 herunterladen](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.1/downloads/JARVIS-0.1.1-arm64.apk)
+- [Vollständiges Quellcodearchiv mit llama.cpp und Sherpa-AAR](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.1/downloads/JARVIS-Quellcode-0.1.1.zip)
+- [SHA-256-Prüfsummen](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.1/downloads/SHA256SUMS-0.1.1.txt)
+- [Release-Seite mit Prüfstand und Grenzen](https://github.com/Sh-Ah-18/KI-Assist/releases/tag/v0.1.1)
 
 Die APK enthält keine Modellgewichte. Nach der Installation eine lokale GGUF-Datei unter **Optionen → GGUF importieren** auswählen. Diese Vorabversion umfasst noch nicht alle Funktionen der Produktbeschreibung; ein erfolgreicher S24-Ultra-Gerätetest wurde nicht behauptet.
 
+## Update von 0.1.0
+
+**Version 0.1.1 behebt den Startabbruch „Privater Speicher konnte nicht geöffnet werden“ und den Kopfbereich unter der Android-Statusleiste.** Die neue APK über die vorhandene App installieren. Sie hat dieselbe Signatur und eine höhere Versionsnummer. Weder Deinstallation noch Löschen der App-Daten sind für die Aktualisierung vorgesehen; der vorhandene Datenbankschlüssel wird weiterverwendet.
+
 ## APK installieren
 
-1. `JARVIS-0.1.0-arm64.apk` auf das Telefon kopieren und öffnen.
+1. `JARVIS-0.1.1-arm64.apk` auf das Telefon kopieren und öffnen.
 2. Androids Installation aus dieser Quelle erlauben. Samsung Auto Blocker kann die Installation blockieren; eine Änderung dieser Geräteeinstellung liegt beim Nutzer.
 3. Die APK ist für diese Lieferung selbst signiert, kein Play-Store-Release. Für zukünftige Updates ist derselbe Signaturschlüssel nötig. Der private Schlüssel ist **nicht** im Quellcodearchiv oder in der APK enthalten.
 4. In **Optionen → GGUF importieren** eine lokale Modelldatei auswählen. Die APK enthält kein LLM und keine Sprachmodelle.

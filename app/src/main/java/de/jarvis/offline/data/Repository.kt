@@ -8,35 +8,43 @@ import de.jarvis.offline.domain.*
 import java.time.*
 import org.json.*
 
-class Repository(val context: Context) {
+class Repository(val context: Context) : java.io.Closeable {
     private val db: SQLiteDatabase
     init {
         System.loadLibrary("sqlcipher")
         Logger.setTarget(NoopTarget())
         val file = context.getDatabasePath("jarvis.db"); file.parentFile!!.mkdirs()
-        val key = Vault.databaseKey(context)
-        try { db = SQLiteDatabase.openOrCreateDatabase(file, key.copyOf(), null, null) } finally { key.fill(0) }
-        db.execSQL("PRAGMA cipher_memory_security=ON")
-        db.execSQL("PRAGMA secure_delete=ON")
-        db.execSQL("PRAGMA temp_store=MEMORY")
-        db.execSQL("PRAGMA foreign_keys=ON")
-        check(db.version <= 1) { "Datenbank aus einer neueren App-Version" }
-        if (db.version == 0) {
-            db.beginTransaction()
-            try {
-                db.execSQL("CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL)")
-                db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,role TEXT NOT NULL,text TEXT NOT NULL,time INTEGER NOT NULL)")
-                db.execSQL("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT,text TEXT NOT NULL,source INTEGER REFERENCES messages(id) ON DELETE SET NULL,kind TEXT NOT NULL)")
-                db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,local TEXT NOT NULL,zone TEXT NOT NULL,repeat TEXT NOT NULL,done INTEGER NOT NULL DEFAULT 0,category TEXT NOT NULL)")
-                db.execSQL("CREATE TABLE settings(name TEXT PRIMARY KEY,value TEXT NOT NULL)")
-                db.execSQL("CREATE TABLE documents(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL)")
-                db.execSQL("CREATE VIRTUAL TABLE chunks USING fts5(text,title UNINDEXED,page UNINDEXED,document UNINDEXED,tokenize='unicode61 remove_diacritics 2')")
-                db.execSQL("CREATE VIRTUAL TABLE archive USING fts5(text,mid UNINDEXED,tokenize='unicode61 remove_diacritics 2')")
-                db.execSQL("CREATE TABLE cards(id INTEGER PRIMARY KEY AUTOINCREMENT,question TEXT NOT NULL,answer TEXT NOT NULL,due INTEGER NOT NULL,stage INTEGER NOT NULL)")
-                db.version = 1; db.setTransactionSuccessful()
-            } finally { db.endTransaction() }
+        val key = try { Vault.databaseKey(context) } catch(e: Exception) { throw StorageFailure("KEYSTORE", e) }
+        try {
+            db = try { SQLiteDatabase.openOrCreateDatabase(file, key.copyOf(), null, DatabaseSettings.preserveOnCorruption) }
+            catch(e: Exception) { throw StorageFailure("DB_OPEN", e) }
+        } finally { key.fill(0) }
+        var stage = "DB_SETTINGS"
+        try {
+            DatabaseSettings.apply(db)
+            stage = "DB_SCHEMA"
+            check(db.version <= 1) { "Datenbank aus einer neueren App-Version" }
+            if (db.version == 0) {
+                db.beginTransaction()
+                try {
+                    db.execSQL("CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL)")
+                    db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,role TEXT NOT NULL,text TEXT NOT NULL,time INTEGER NOT NULL)")
+                    db.execSQL("CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT,text TEXT NOT NULL,source INTEGER REFERENCES messages(id) ON DELETE SET NULL,kind TEXT NOT NULL)")
+                    db.execSQL("CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,local TEXT NOT NULL,zone TEXT NOT NULL,repeat TEXT NOT NULL,done INTEGER NOT NULL DEFAULT 0,category TEXT NOT NULL)")
+                    db.execSQL("CREATE TABLE settings(name TEXT PRIMARY KEY,value TEXT NOT NULL)")
+                    db.execSQL("CREATE TABLE documents(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL)")
+                    db.execSQL("CREATE VIRTUAL TABLE chunks USING fts5(text,title UNINDEXED,page UNINDEXED,document UNINDEXED,tokenize='unicode61 remove_diacritics 2')")
+                    db.execSQL("CREATE VIRTUAL TABLE archive USING fts5(text,mid UNINDEXED,tokenize='unicode61 remove_diacritics 2')")
+                    db.execSQL("CREATE TABLE cards(id INTEGER PRIMARY KEY AUTOINCREMENT,question TEXT NOT NULL,answer TEXT NOT NULL,due INTEGER NOT NULL,stage INTEGER NOT NULL)")
+                    db.version = 1; db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+            }
+        } catch(e: Exception) {
+            db.close()
+            throw StorageFailure(stage, e)
         }
     }
+    @Synchronized override fun close() { db.close() }
     @Synchronized fun conversations(): List<Conversation> = db.rawQuery("SELECT id,title FROM conversations ORDER BY id DESC", null).use { c -> buildList { while(c.moveToNext()) add(Conversation(c.getLong(0),c.getString(1))) } }
     @Synchronized fun newConversation(title: String = "Neue Unterhaltung"): Long { db.execSQL("INSERT INTO conversations(title) VALUES(?)",arrayOf<Any?>(title)); return lastId() }
     private fun lastId() = db.rawQuery("SELECT last_insert_rowid()",null).use { it.moveToFirst(); it.getLong(0) }

@@ -3,6 +3,7 @@ package de.jarvis.offline.ui
 
 import android.Manifest
 import de.jarvis.offline.MainActivity
+import de.jarvis.offline.BuildConfig
 import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -69,7 +70,7 @@ private val shape=RoundedCornerShape(20.dp)
         }
         fun requestExport(id: Long?) { exportConversation=id; dialog="export" }
         Scaffold(
-            topBar={ Column(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=12.dp)) {
+            topBar={ Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(horizontal=22.dp,vertical=12.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Surface(color=panel,shape=RoundedCornerShape(14.dp),modifier=Modifier.size(42.dp)) { Box(contentAlignment=Alignment.Center) { Text("J",fontSize=24.sp,color=blue,fontWeight=FontWeight.Bold) } }
                     Spacer(Modifier.width(12.dp))
@@ -79,16 +80,30 @@ private val shape=RoundedCornerShape(20.dp)
             } },
             bottomBar={ NavigationBar(containerColor=panel,tonalElevation=0.dp) {
                 val items=listOf("Chat" to Icons.Outlined.ChatBubbleOutline,"Gedächtnis" to Icons.Outlined.Psychology,"Aufgaben" to Icons.Outlined.CheckCircleOutline,"Bücher" to Icons.Outlined.MenuBook,"Lernen" to Icons.Outlined.School,"Optionen" to Icons.Outlined.Tune)
-                items.forEachIndexed { i,p -> NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Icon(p.second,contentDescription=p.first,modifier=Modifier.size(22.dp))},label={Text(p.first,fontSize=9.sp,maxLines=1)},colors=NavigationBarItemDefaults.colors(indicatorColor=Color(0xFF213C5D))) }
+                items.forEachIndexed { i,p -> NavigationBarItem(selected=tab==i,onClick={tab=i},enabled=s.ready,icon={Icon(p.second,contentDescription=p.first,modifier=Modifier.size(22.dp))},label={Text(p.first,fontSize=9.sp,maxLines=1)},colors=NavigationBarItemDefaults.colors(indicatorColor=Color(0xFF213C5D))) }
             } }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
+            Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if(s.busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=blue,trackColor=panel)
                 Row(Modifier.fillMaxWidth().background(panel.copy(alpha=0.5f)).padding(horizontal=18.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text(s.status,Modifier.weight(1f),fontSize=11.sp,color=muted,maxLines=3,overflow=TextOverflow.Ellipsis)
                     if(s.busy) TextButton(onClick=vm::cancel,contentPadding=PaddingValues(horizontal=8.dp)) { Text("Stopp",fontSize=12.sp) }
                 }
-                if(!s.ready) { Box(Modifier.fillMaxSize().padding(24.dp),contentAlignment=Alignment.Center) { Text(s.status) } }
+                if(!s.ready) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+                        if(s.initializing) {
+                            CircularProgressIndicator()
+                            Text("Verschlüsselten Speicher öffnen …")
+                        } else {
+                            Text("Speicher konnte nicht gestartet werden",fontSize=22.sp,fontWeight=FontWeight.SemiBold)
+                            Text("Deine vorhandenen Daten bleiben erhalten. Ein erneuter Versuch löscht weder Chats noch Modelle.",color=muted)
+                            Text("Fehlercode: ${s.startupFailure ?: "STARTUP"}",fontSize=12.sp,color=muted)
+                            Button(onClick=vm::retryStartup) { Text("Erneut versuchen") }
+                            OutlinedButton(onClick={dialog="help"}) { Text("Anleitung öffnen") }
+                            Text("Nach erfolgreichem Start kannst du ein Modell direkt in der App unter Optionen → GGUF importieren auswählen.",fontSize=13.sp,color=muted)
+                        }
+                    }
+                }
                 else when(tab) {
                     0 -> Chat(s,vm,onMic={startMic()},onHistory={dialog="history"},onMemory={ source=it.id; memory=null; action=it.text; dialog="memory" },onAction={ text -> editingTask=null; action=text; dialog="task" },onModel={tab=5})
                     1 -> MemoryScreen(s,vm,onOpenChat={id -> vm.selectChat(id);tab=0},onAdd={memory=null;source=null;action="";dialog="memory"},onEdit={memory=it;source=it.source;action=it.text;dialog="memory"})
@@ -289,7 +304,7 @@ private val shape=RoundedCornerShape(20.dp)
         OutlinedButton(onClick=onExport,enabled=!s.busy){Text("Alle Inhalte als JSON exportieren")}
         TextButton(onClick=onDelete,enabled=!s.busy){Text("Alle lokalen Inhalte löschen",color=MaterialTheme.colorScheme.error)}
         TextButton(onClick=onLicenses){Text("Open-Source-Lizenzen")}
-        Text("JARVIS 0.1.0 · arm64-v8a\nGeräteprüfung auf dem Galaxy S24 Ultra steht noch aus. Keine Modelle enthalten.",fontSize=10.sp,color=muted)
+        Text("JARVIS ${BuildConfig.VERSION_NAME} · arm64-v8a\nGeräteprüfung auf dem Galaxy S24 Ultra steht noch aus. Keine Modelle enthalten.",fontSize=10.sp,color=muted)
     }
 }
 @Composable private fun Confirm(title: String,text: String,onDismiss: ()->Unit,label: String="Löschen",confirm: ()->Unit) {

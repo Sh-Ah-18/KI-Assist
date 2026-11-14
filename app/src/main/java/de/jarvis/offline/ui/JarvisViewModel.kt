@@ -19,7 +19,8 @@ import java.time.*
 
 private const val DEFAULT_MODE="Gespräch"
 data class UiState(
-    val ready: Boolean=false, val busy: Boolean=false, val status: String="Privaten Speicher öffnen …",
+    val ready: Boolean=false, val initializing: Boolean=true, val startupFailure: String?=null,
+    val busy: Boolean=false, val status: String="Privaten Speicher öffnen …",
     val conversations: List<Conversation> = emptyList(), val current: Long=0,
     val messages: List<Message> = emptyList(), val memories: List<Memory> = emptyList(), val tasks: List<Task> = emptyList(),
     val documents: List<Pair<Long,String>> = emptyList(), val sources: List<Source> = emptyList(), val cards: List<Card> = emptyList(),
@@ -32,15 +33,28 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
     private lateinit var repo: Repository
     private val imports=Imports(app); private val engine=Engine(); private val speech=Speech()
     private val ctx get()=getApplication<JarvisApp>()
-    init { viewModelScope.launch(Dispatchers.IO) {
+    private var initializationJob: Job? = null
+    init { retryStartup() }
+    fun retryStartup() {
+        if (initializationJob?.isActive == true || state.value.ready) return
+        _state.update { it.copy(initializing=true, startupFailure=null, status="Privaten Speicher öffnen …") }
+        initializationJob = viewModelScope.launch(Dispatchers.IO) {
         try {
             repo=ctx.repository
             val id=repo.conversations().firstOrNull()?.id ?: repo.newConversation()
             val system=repo.setting("system",ctx.assets.open("system-v1.txt").bufferedReader().use { it.readText() })
-            _state.update { it.copy(ready=true,current=id,model=repo.setting("model",""),context=repo.setting("context","4096").toInt(),threads=repo.setting("threads","6").toInt(),temperature=repo.setting("temperature","0.7").toFloat(),maxTokens=repo.setting("maxTokens","512").toInt(),system=system,status="Alles bleibt auf diesem Gerät") }
-            refresh(); Reminders.restore(ctx,repo)
-        } catch(_:Exception) { _state.update { it.copy(status="Privater Speicher konnte nicht geöffnet werden. App-Daten nicht löschen, wenn du sie noch benötigst.") } }
-    } }
+            _state.update { it.copy(ready=true,initializing=false,current=id,model=repo.setting("model",""),context=repo.setting("context","4096").toIntOrNull()?.coerceIn(1024,8192) ?: 4096,threads=repo.setting("threads","6").toIntOrNull()?.coerceIn(1,8) ?: 6,temperature=repo.setting("temperature","0.7").toFloatOrNull()?.takeIf { value -> value.isFinite() && value in 0f..2f } ?: 0.7f,maxTokens=repo.setting("maxTokens","512").toIntOrNull()?.coerceIn(64,1024) ?: 512,system=system,status="Alles bleibt auf diesem Gerät") }
+            refresh()
+        } catch(e:Exception) {
+            _state.update { it.copy(ready=false, initializing=false, startupFailure=(e as? StorageFailure)?.code ?: "STARTUP", status="Lokaler Speicher ist noch nicht verfügbar") }
+            return@launch
+        }
+        // Reminder scheduling is optional at startup. Its failure must not hide
+        // the otherwise usable chat, settings and GGUF import.
+        try { Reminders.restore(ctx,repo) }
+        catch(_:Exception) { notice("App bereit. Erinnerungsberechtigungen bitte unter Aufgaben prüfen.") }
+        }
+    }
     private fun refresh() {
         val s=_state.value
         _state.update { it.copy(conversations=repo.conversations(),messages=repo.messages(s.current),memories=repo.memories(),tasks=repo.tasks(),documents=repo.documents(),cards=repo.cards()) }
