@@ -1,0 +1,17 @@
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): false
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Signer #1 certificate DN: CN=JARVIS Local Build, O=Private Development, C=DE
+Signer #1 certificate SHA-256 digest: 27ef3d819cf6fead742608d545ca74da70681beb5c89e8339aadfc7ddb70ef49
+Signer #1 certificate SHA-1 digest: 6375bc84fa69420db10f5d687c755671fa45643f
+Signer #1 certificate MD5 digest: 4dba6c419a2f6c78e684c029c5564bdf
+Signer #1 key algorithm: RSA
+Signer #1 key size (bits): 3072
+Signer #1 public key SHA-256 digest: d6f90f392d00e287bced3c54500d9ca0977b932220dc9497b6b742cb4984e9f1
+Signer #1 public key SHA-1 digest: 85d3e5654be317e314611dd2ac069c306ffd58da
+Signer #1 public key MD5 digest: acefd18f2087d2b5f3412980b4335e14

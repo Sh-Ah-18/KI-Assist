@@ -1,0 +1,41 @@
+
+de.jarvis.offline.VaultInstrumentedTest:
+Error in memorySourceRemainsTraceableAndDeletionRemovesArchive(de.jarvis.offline.VaultInstrumentedTest):
+android.database.sqlite.SQLiteException: unknown error (code 0): Queries can be performed using SQLiteDatabase query or rawQuery methods only.
+	at net.zetetic.database.sqlcipher.SQLiteConnection.nativeExecuteForChangedRowCount(Native Method)
+	at net.zetetic.database.sqlcipher.SQLiteConnection.executeForChangedRowCount(SQLiteConnection.java:818)
+	at net.zetetic.database.sqlcipher.SQLiteSession.executeForChangedRowCount(SQLiteSession.java:759)
+	at net.zetetic.database.sqlcipher.SQLiteStatement.executeUpdateDelete(SQLiteStatement.java:90)
+	at net.zetetic.database.sqlcipher.SQLiteDatabase.executeSql(SQLiteDatabase.java:2003)
+	at net.zetetic.database.sqlcipher.SQLiteDatabase.execSQL(SQLiteDatabase.java:1911)
+	at de.jarvis.offline.data.Repository.<init>(Repository.kt:20)
+	at de.jarvis.offline.JarvisApp.repository_delegate$lambda$0(JarvisApp.kt:7)
+	at de.jarvis.offline.JarvisApp.$r8$lambda$9JzjzL6laZLIgHtW88qlvCyco8k(Unknown Source:0)
+	at de.jarvis.offline.JarvisApp$$ExternalSyntheticLambda0.invoke(D8$$SyntheticClass:0)
+	at kotlin.SynchronizedLazyImpl.getValue(LazyJVM.kt:86)
+	at de.jarvis.offline.JarvisApp.getRepository(JarvisApp.kt:7)
+	at de.jarvis.offline.VaultInstrumentedTest.memorySourceRemainsTraceableAndDeletionRemovesArchive(VaultInstrumentedTest.kt:34)
+
+
+Time: 0.708
+There was 1 failure:
+1) memorySourceRemainsTraceableAndDeletionRemovesArchive(de.jarvis.offline.VaultInstrumentedTest)
+android.database.sqlite.SQLiteException: unknown error (code 0): Queries can be performed using SQLiteDatabase query or rawQuery methods only.
+	at net.zetetic.database.sqlcipher.SQLiteConnection.nativeExecuteForChangedRowCount(Native Method)
+	at net.zetetic.database.sqlcipher.SQLiteConnection.executeForChangedRowCount(SQLiteConnection.java:818)
+	at net.zetetic.database.sqlcipher.SQLiteSession.executeForChangedRowCount(SQLiteSession.java:759)
+	at net.zetetic.database.sqlcipher.SQLiteStatement.executeUpdateDelete(SQLiteStatement.java:90)
+	at net.zetetic.database.sqlcipher.SQLiteDatabase.executeSql(SQLiteDatabase.java:2003)
+	at net.zetetic.database.sqlcipher.SQLiteDatabase.execSQL(SQLiteDatabase.java:1911)
+	at de.jarvis.offline.data.Repository.<init>(Repository.kt:20)
+	at de.jarvis.offline.JarvisApp.repository_delegate$lambda$0(JarvisApp.kt:7)
+	at de.jarvis.offline.JarvisApp.$r8$lambda$9JzjzL6laZLIgHtW88qlvCyco8k(Unknown Source:0)
+	at de.jarvis.offline.JarvisApp$$ExternalSyntheticLambda0.invoke(D8$$SyntheticClass:0)
+	at kotlin.SynchronizedLazyImpl.getValue(LazyJVM.kt:86)
+	at de.jarvis.offline.JarvisApp.getRepository(JarvisApp.kt:7)
+	at de.jarvis.offline.VaultInstrumentedTest.memorySourceRemainsTraceableAndDeletionRemovesArchive(VaultInstrumentedTest.kt:34)
+
+FAILURES!!!
+Tests run: 1,  Failures: 1
+
+

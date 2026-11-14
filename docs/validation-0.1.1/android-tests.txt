@@ -1,0 +1,10 @@
+
+de.jarvis.offline.StartupStorageTest:....
+de.jarvis.offline.StartupUiTest:.
+de.jarvis.offline.VaultInstrumentedTest:...
+
+Time: 102.77
+
+OK (8 tests)
+
+
