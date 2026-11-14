@@ -8,9 +8,9 @@ Dies ist die erste implementierte Version (0.1.0), **noch nicht die vollständig
 
 Die Dateien sind ohne Zugriff auf die Cloud-Arbeitsumgebung direkt auf GitHub erhältlich:
 
-- [Signierte APK für Android / ARM64 herunterladen](https://github.com/Sh-Ah-18/KI-Assist/releases/download/v0.1.0/JARVIS-0.1.0-arm64.apk)
-- [Vollständiges Quellcodearchiv mit llama.cpp und Sherpa-AAR](https://github.com/Sh-Ah-18/KI-Assist/releases/download/v0.1.0/JARVIS-Quellcode.zip)
-- [SHA-256-Prüfsummen](https://github.com/Sh-Ah-18/KI-Assist/releases/download/v0.1.0/SHA256SUMS.txt)
+- [Signierte APK für Android / ARM64 herunterladen](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.0/downloads/JARVIS-0.1.0-arm64.apk)
+- [Vollständiges Quellcodearchiv mit llama.cpp und Sherpa-AAR](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.0/downloads/JARVIS-Quellcode.zip)
+- [SHA-256-Prüfsummen](https://github.com/Sh-Ah-18/KI-Assist/raw/refs/tags/v0.1.0/downloads/SHA256SUMS.txt)
 - [Release-Seite mit Prüfstand und Grenzen](https://github.com/Sh-Ah-18/KI-Assist/releases/tag/v0.1.0)
 
 Die APK enthält keine Modellgewichte. Nach der Installation eine lokale GGUF-Datei unter **Optionen → GGUF importieren** auswählen. Diese Vorabversion umfasst noch nicht alle Funktionen der Produktbeschreibung; ein erfolgreicher S24-Ultra-Gerätetest wurde nicht behauptet.

@@ -1,0 +1,2 @@
+ee7ab1c21c50666861d57492bcb3a19fe61de497aaecb4b886d16aaba29ab9d0  JARVIS-0.1.0-arm64.apk
+b31fffa55149490a84d19a188e70fe93b2df08d0bc54bbbcf938da147c9d2df8  JARVIS-Quellcode.zip
