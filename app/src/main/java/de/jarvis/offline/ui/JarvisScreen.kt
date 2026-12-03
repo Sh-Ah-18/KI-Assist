@@ -38,6 +38,7 @@ import de.jarvis.offline.reminders.Reminders
 import java.time.*
 import java.time.format.DateTimeFormatter
 import org.json.JSONObject
+import kotlinx.coroutines.delay
 
 private val ink=Color(0xFF080D15)
 private val panel=Color(0xFF111C2B)
@@ -52,12 +53,14 @@ private val shape=RoundedCornerShape(20.dp)
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var dialog by remember { mutableStateOf<String?>(null) }
         var memory by remember { mutableStateOf<Memory?>(null) }
+        var memoryKind by remember { mutableStateOf("Fakt") }
         var source by remember { mutableStateOf<Long?>(null) }
         var editingTask by remember { mutableStateOf<Task?>(null) }
         var action by remember { mutableStateOf("") }
         var exportConversation by remember { mutableStateOf<Long?>(null) }
         val context=LocalContext.current
         val modelPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importModel) }
+        val calendarPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importCalendar) }
         val documentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importDocument) }
         var speechKind by remember { mutableStateOf("asr") }
         val speechPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> vm.importSpeech(uri,speechKind) } }
@@ -87,7 +90,7 @@ private val shape=RoundedCornerShape(20.dp)
                 if(s.busy) LinearProgressIndicator(Modifier.fillMaxWidth(),color=blue,trackColor=panel)
                 Row(Modifier.fillMaxWidth().background(panel.copy(alpha=0.5f)).padding(horizontal=18.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text(s.status,Modifier.weight(1f),fontSize=11.sp,color=muted,maxLines=3,overflow=TextOverflow.Ellipsis)
-                    if(s.busy) TextButton(onClick=vm::cancel,contentPadding=PaddingValues(horizontal=8.dp)) { Text("Stopp",fontSize=12.sp) }
+                    if(s.busy || s.speaking) TextButton(onClick=vm::cancel,contentPadding=PaddingValues(horizontal=8.dp)) { Text("Stopp",fontSize=12.sp) }
                 }
                 if(!s.ready) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
@@ -105,17 +108,20 @@ private val shape=RoundedCornerShape(20.dp)
                     }
                 }
                 else when(tab) {
-                    0 -> Chat(s,vm,onMic={startMic()},onHistory={dialog="history"},onMemory={ source=it.id; memory=null; action=it.text; dialog="memory" },onAction={ text -> editingTask=null; action=text; dialog="task" },onModel={tab=5})
-                    1 -> MemoryScreen(s,vm,onOpenChat={id -> vm.selectChat(id);tab=0},onAdd={memory=null;source=null;action="";dialog="memory"},onEdit={memory=it;source=it.source;action=it.text;dialog="memory"})
-                    2 -> TasksScreen(s,vm,onAdd={editingTask=null;action="";dialog="task"},onEdit={t -> editingTask=t; action=JSONObject().put("action","reminder").put("title",t.title).put("localDateTime",t.local).put("zone",t.zone).put("repeat",t.repeat).toString();dialog="task"},onNotify={if(Build.VERSION.SDK_INT>=33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.notice("Benachrichtigungen sind in den Android-Einstellungen verwaltbar")},onExact={if(Build.VERSION.SDK_INT>=31) context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${context.packageName}")))})
+                    0 -> Chat(s,vm,onMic={startMic()},onHistory={dialog="history"},onMemory={ source=it.id; memory=null; memoryKind=if(s.mode==TERM_MODE && it.role=="assistant") "Begriff" else "Fakt"; action=it.text; dialog="memory" },onAction={ text -> editingTask=null; action=text; dialog="task" },onModel={tab=5})
+                    1 -> MemoryScreen(s,vm,onOpenChat={id -> vm.selectChat(id);tab=0},onAdd={kind -> memory=null;memoryKind=kind;source=null;action="";dialog="memory"},onEdit={memory=it;memoryKind=it.kind;source=it.source;action=it.text;dialog="memory"})
+                    2 -> TasksScreen(s,vm,onAdd={editingTask=null;action="";dialog="task"},onEdit={t -> editingTask=t; action="";dialog="task"},onCalendar={dialog="calendar"},onNotify={if(Build.VERSION.SDK_INT>=33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.notice("Benachrichtigungen sind in den Android-Einstellungen verwaltbar")},onExact={if(Build.VERSION.SDK_INT>=31) context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${context.packageName}")))})
                     3 -> LibraryScreen(s,vm,onImport={documentPicker.launch(arrayOf("application/pdf","text/plain"))})
                     4 -> LearningScreen(s,vm,onAdd={dialog="card"},onChat={vm.mode("Lernen");tab=0})
-                    5 -> SettingsScreen(s,vm,onModel={modelPicker.launch(arrayOf("*/*"))},onSpeech={kind -> speechKind=kind; speechPicker.launch(arrayOf("application/zip","application/octet-stream","application/x-zip-compressed"))},onExport={requestExport(null)},onDelete={dialog="wipe"},onHelp={dialog="help"},onLicenses={dialog="licenses"})
+                    5 -> SettingsScreen(s,vm,onModel={modelPicker.launch(arrayOf("*/*"))},onSpeech={kind -> speechKind=kind; speechPicker.launch(arrayOf("*/*"))},onExport={requestExport(null)},onDelete={dialog="wipe"},onHelp={dialog="help"},onLicenses={dialog="licenses"})
                 }
             }
         }
-        if(s.voiceText.isNotBlank()) AlertDialog(onDismissRequest=vm::dismissVoice,title={Text("Erkannten Text prüfen")},text={Text(s.voiceText)},confirmButton={TextButton(onClick=vm::acceptVoice){Text("In Eingabefeld übernehmen")}},dismissButton={TextButton(onClick=vm::dismissVoice){Text("Verwerfen")}})
-        if(s.proposedAction.isNotBlank()) TaskDialog(s.proposedAction,onDismiss=vm::dismissAction) { json,category -> vm.addTask(json,category);vm.dismissAction();vm.draft("") }
+        if(s.proposedAction.isNotBlank()) TaskDialog(s.proposedAction,onDismiss=vm::dismissAction) { title,reminder,category ->
+            vm.addTask(title,reminder,category)
+            vm.dismissAction()
+            vm.draft("")
+        }
         when(dialog) {
             "history" -> AlertDialog(onDismissRequest={dialog=null},title={Text("Gesprächsarchiv")},text={LazyColumn {
                 items(s.conversations,key={it.id}) { c -> Row(verticalAlignment=Alignment.CenterVertically) {
@@ -125,8 +131,15 @@ private val shape=RoundedCornerShape(20.dp)
                 } }
             }},confirmButton={TextButton(onClick={vm.newChat();dialog=null},enabled=!s.busy){Text("Neues Gespräch")}},dismissButton={TextButton(onClick={dialog=null}){Text("Schließen")}})
             "deleteChat" -> Confirm("Gespräch löschen?","Der Chat wird aus dem lokalen Archiv entfernt. Bereits gespeicherte Gedächtniseinträge bleiben erhalten.",onDismiss={dialog=null}) { vm.deleteChat(action.toLong());dialog=null }
-            "memory" -> MemoryDialog(action,memory?.kind ?: "Fakt",source,onDismiss={dialog=null}) { text,kind -> vm.saveMemory(text,kind,source,memory?.id); dialog=null }
-            "task" -> TaskDialog(action,onDismiss={dialog=null},initialCategory=editingTask?.category ?: "Allgemein") { json,category -> vm.addTask(json,category,editingTask?.id);dialog=null }
+            "memory" -> MemoryDialog(action,memoryKind,source,onDismiss={dialog=null}) { text,kind -> vm.saveMemory(text,kind,source,memory?.id); dialog=null }
+            "task" -> TaskDialog(action,onDismiss={dialog=null},existing=editingTask) { title,reminder,category ->
+                vm.addTask(title,reminder,category,editingTask?.id)
+                dialog=null
+            }
+            "calendar" -> Confirm("ICS-Kalender importieren","Die Datei aktualisiert die Termine aus dem letzten ICS-Import in JARVIS.",onDismiss={dialog=null},label="Datei auswählen") {
+                dialog=null
+                calendarPicker.launch(arrayOf("*/*"))
+            }
             "card" -> CardDialog(onDismiss={dialog=null}) { q,a -> vm.addCard(q,a);dialog=null }
             "export" -> Confirm("Unverschlüsselter Export","Die JSON-Datei enthält private Inhalte im Klartext. Wähle einen sicheren lokalen Speicherort. Das vollständige Exportformat enthält Chats, Gedächtnis, Aufgaben, Karten und Dokumenttext; keine Modelle oder Datenbankschlüssel.",onDismiss={dialog=null},label="Speicherort wählen") { dialog=null; exportPicker.launch("JARVIS-${LocalDate.now()}.json") }
             "wipe" -> Confirm("Alle lokalen Inhalte löschen?","Chats, Gedächtnis, Aufgaben, Lernkarten, Dokumenttexte und importierte Modelle werden aus dieser App gelöscht. Bereits exportierte Dateien bleiben bestehen.",onDismiss={dialog=null}) { vm.wipe();dialog=null }
@@ -188,7 +201,11 @@ private val shape=RoundedCornerShape(20.dp)
                         Column(Modifier.padding(16.dp)) {
                             androidx.compose.foundation.text.selection.SelectionContainer { Text(m.text,fontSize=15.sp,lineHeight=24.sp) }
                             Row {
-                                IconButton(onClick={onMemory(m)},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.BookmarkBorder,"Im Gedächtnis speichern",modifier=Modifier.size(16.dp),tint=muted)}
+                                if (s.mode==TERM_MODE && m.role=="assistant") {
+                                    TextButton(onClick={onMemory(m)},enabled=!s.busy){Text("Begriff merken",fontSize=12.sp)}
+                                } else {
+                                    IconButton(onClick={onMemory(m)},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.BookmarkBorder,"Im Gedächtnis speichern",modifier=Modifier.size(16.dp),tint=muted)}
+                                }
                                 if(m.role=="assistant") {
                                     IconButton(onClick={vm.speak(m.text)},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.VolumeUp,"Offline vorlesen",modifier=Modifier.size(16.dp),tint=muted)}
                                     val candidate=m.text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
@@ -209,12 +226,21 @@ private val shape=RoundedCornerShape(20.dp)
         }
     }
 }
-@Composable private fun MemoryScreen(s: UiState,vm: JarvisViewModel,onOpenChat: (Long)->Unit,onAdd: ()->Unit,onEdit: (Memory)->Unit) {
+@Composable private fun MemoryScreen(s: UiState,vm: JarvisViewModel,onOpenChat: (Long)->Unit,onAdd: (String)->Unit,onEdit: (Memory)->Unit) {
     Page("Gedächtnis","Du entscheidest, was JARVIS behalten soll. Einträge werden bei passenden Fragen lokal abgerufen.") {
-        Button(onClick=onAdd,enabled=!s.busy){Icon(Icons.Outlined.Add,null);Text("Eintrag hinzufügen")}
+        var termsOnly by rememberSaveable { mutableStateOf(false) }
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected=!termsOnly,onClick={termsOnly=false},label={Text("Alles")})
+            FilterChip(selected=termsOnly,onClick={termsOnly=true},label={Text("Begriffe")})
+        }
+        Button(onClick={onAdd(if(termsOnly) "Begriff" else "Fakt")},enabled=!s.busy) {
+            Icon(Icons.Outlined.Add,null)
+            Text(if(termsOnly) "Begriff hinzufügen" else "Eintrag hinzufügen")
+        }
         var query by remember { mutableStateOf("") }
         OutlinedTextField(query,{query=it},label={Text("Gedächtnis & Archiv durchsuchen")},modifier=Modifier.fillMaxWidth(),trailingIcon={IconButton(onClick={vm.search(query)},enabled=!s.busy){Icon(Icons.Outlined.Search,"Suchen")}})
-        s.memories.filter { query.isBlank()||it.text.contains(query,true) }.forEach { m ->
+        val results = s.memories.filter { (!termsOnly || it.kind.equals("Begriff",true) || it.kind.equals("Begriffe",true)) && it.text.contains(query,true) }
+        results.forEach { m ->
             Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
                 Text(m.kind.uppercase(),color=blue,fontSize=10.sp,letterSpacing=1.sp)
                 Text(m.text,Modifier.padding(vertical=10.dp),lineHeight=22.sp)
@@ -222,22 +248,30 @@ private val shape=RoundedCornerShape(20.dp)
                 Row { TextButton(onClick={onEdit(m)},enabled=!s.busy){Text("Bearbeiten")};TextButton(onClick={vm.deleteMemory(m.id)},enabled=!s.busy){Text("Löschen")} }
             } }
         }
-        if(s.memories.isEmpty()) InfoCard("Noch nichts gespeichert","Speichere Ziele, Projekte oder Gesprächsausschnitte über das Lesezeichen im Chat.",Icons.Outlined.BookmarkBorder)
+        if(results.isEmpty()) Text(if(termsOnly) "Keine gespeicherten Begriffe gefunden." else "Keine passenden Einträge gefunden.",color=muted)
         s.searchResults.forEach { m -> TextButton(onClick={onOpenChat(m.conversation)}) { Text("Archiv #${m.conversation}: ${m.text.take(220)}") } }
     }
 }
-@Composable private fun TasksScreen(s: UiState,vm: JarvisViewModel,onAdd: ()->Unit,onEdit: (Task)->Unit,onNotify: ()->Unit,onExact: ()->Unit) {
-    Page("Aufgaben","Erinnerungen funktionieren auch ohne geladenes KI-Modell. Inhalte bleiben auf dem Sperrbildschirm verborgen.") {
-        Button(onClick=onAdd,enabled=!s.busy){Icon(Icons.Outlined.Add,null);Text("Erinnerung erstellen")}
+@Composable private fun TasksScreen(s: UiState,vm: JarvisViewModel,onAdd: ()->Unit,onEdit: (Task)->Unit,onCalendar: ()->Unit,onNotify: ()->Unit,onExact: ()->Unit) {
+    val now by produceState(ZonedDateTime.now()) {
+        while(true) { value=ZonedDateTime.now(); delay(15_000) }
+    }
+    Page("Aufgaben & Kalender",deviceDate(now)) {
+        Button(onClick=onAdd,enabled=!s.busy){Icon(Icons.Outlined.Add,null);Text("Aufgabe hinzufügen")}
         Row { TextButton(onClick=onNotify){Text("Benachrichtigungen",fontSize=12.sp)};TextButton(onClick=onExact){Text("Exakte Alarme",fontSize=12.sp)} }
         if(!Reminders.exact(LocalContext.current)) InfoCard("Exakte Alarme nicht erlaubt","Erinnerungen können verspätet erscheinen. Erlaube exakte Alarme in Android. Bei erzwungenem App-Stopp bleiben Alarme bis zum nächsten Öffnen aus.",Icons.Outlined.Schedule)
-        if(s.tasks.isEmpty()) InfoCard("Ein freier Kopf","Erstelle eine Aufgabe mit Datum, Uhrzeit und optionaler Wiederholung.",Icons.Outlined.CheckCircleOutline)
+        if(s.tasks.isEmpty()) Text("Noch keine Aufgaben.",color=muted)
         s.tasks.forEach { task -> Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
             Checkbox(checked=task.done,onCheckedChange={if(!task.done) vm.taskDone(task.id)},enabled=!s.busy&&!task.done)
-            Column(Modifier.weight(1f)) { Text(task.title,fontWeight=FontWeight.Medium);Text("${task.local.replace('T',' ')} · ${task.zone}",fontSize=11.sp,color=muted);Text("${task.category} · ${mapOf("none" to "einmalig","daily" to "täglich","weekly" to "wöchentlich")[task.repeat]}",fontSize=11.sp,color=muted) }
+            Column(Modifier.weight(1f)) { Text(task.title,fontWeight=FontWeight.Medium);if(task.local.isNotEmpty()) Text("${task.local.replace('T',' ')} · ${task.zone}",fontSize=11.sp,color=muted);Text(task.category,fontSize=11.sp,color=muted) }
             IconButton(onClick={onEdit(task)},enabled=!s.busy){Icon(Icons.Outlined.Edit,"Aufgabe bearbeiten")}
             IconButton(onClick={vm.deleteTask(task.id)},enabled=!s.busy){Icon(Icons.Outlined.DeleteOutline,"Aufgabe löschen")}
         } } }
+        HorizontalDivider(color=panel)
+        Text("Importierter Kalender",fontSize=19.sp,fontWeight=FontWeight.Medium)
+        OutlinedButton(onClick=onCalendar,enabled=!s.busy){Text("ICS-Kalender importieren")}
+        if(s.calendar.isEmpty()) Text("Keine Termine für die nächsten 30 Tage.",color=muted,fontSize=13.sp)
+        s.calendar.forEach { Text(it.label(now.zone),fontSize=14.sp) }
     }
 }
 @Composable private fun LibraryScreen(s: UiState,vm: JarvisViewModel,onImport: ()->Unit) {
@@ -275,9 +309,17 @@ private val shape=RoundedCornerShape(20.dp)
     var tokens by remember(s.maxTokens) { mutableStateOf(s.maxTokens.toString()) }
     var prompt by remember(s.system) { mutableStateOf(s.system) }
     Page("Einstellungen","Keine Internetberechtigung. Keine Konten. Keine Cloud. Private Inhalte werden mit SQLCipher und einem Keystore-geschützten Schlüssel gespeichert.") {
-        InfoCard(if(s.model.isBlank()) "Noch kein GGUF importiert" else s.modelName.ifBlank { "GGUF im privaten Speicher" },if(s.model.isBlank()) "Zum Einstieg: Qwen3.5-4B Q4_K_M. Für 8B: Qwen3-8B Q4_K_M mit 2048 Kontexttokens ausprobieren." else "Das Modell wird beim Senden geladen. Bei Speicherproblemen mit 2048 Kontexttokens und 4 Threads beginnen.",Icons.Outlined.Memory)
+        InfoCard(if(s.model.isBlank()) "Noch kein GGUF importiert" else s.modelName.ifBlank { "GGUF im privaten Speicher" },if(s.model.isBlank()) "Für kurze Wartezeiten: Qwen3-1.7B Q4_K_M, 2048 Kontexttokens und 4 Threads." else "Das Modell wird beim Senden geladen. Bei Speicherproblemen mit 2048 Kontexttokens und 4 Threads beginnen.",Icons.Outlined.Memory)
         Row { Button(onClick=onModel,enabled=!s.busy){Text("GGUF importieren")};TextButton(onClick=vm::releaseModel,enabled=!s.busy){Text("RAM freigeben")} }
         TextButton(onClick=onHelp){Text("Modell- und Sprachanleitung")}
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Schnelle Antworten",fontSize=14.sp)
+                Text("Kürzerer Gesprächskontext und bis zu 320 Antworttokens",fontSize=12.sp,color=muted)
+            }
+            Switch(checked=s.quickMode,onCheckedChange=vm::quickMode,enabled=!s.busy)
+        }
+        TextButton(enabled=!s.busy,onClick={vm.saveSettings(2048,4,0.65f,256,s.system)}) { Text("Startwerte für kurze Wartezeit setzen") }
         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(context,{context=it},label={Text("Kontext (1024–8192)",fontSize=11.sp)},modifier=Modifier.weight(1f),singleLine=true)
             OutlinedTextField(threads,{threads=it},label={Text("Threads (1–8)",fontSize=11.sp)},modifier=Modifier.weight(1f),singleLine=true)
@@ -290,7 +332,7 @@ private val shape=RoundedCornerShape(20.dp)
         Button(onClick={val c=context.toIntOrNull();val t=threads.toIntOrNull();val f=temp.replace(',','.').toFloatOrNull();val n=tokens.toIntOrNull();if(c!=null&&t!=null&&f!=null&&n!=null) vm.saveSettings(c,t,f,n,prompt) else vm.notice("Bitte gültige Zahlen eintragen")},enabled=!s.busy){Text("Einstellungen speichern")}
         HorizontalDivider(color=panel)
         Text("Offline-Sprache",fontSize=19.sp,fontWeight=FontWeight.Medium)
-        Text("Das Mikrofon nutzt standardmäßig Androids lokale Spracherkennung. Erkannten Text prüfst du vor dem Senden.",fontSize=12.sp,color=muted)
+        Text("Diktate landen direkt im Eingabefeld. Tippe erneut auf das Mikrofon, um weiterzudiktieren.",fontSize=12.sp,color=muted)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             FilterChip(selected=s.speechLanguage=="de-DE",onClick={vm.speechLanguage("de-DE")},label={Text("Deutsch")},enabled=!s.busy)
             FilterChip(selected=s.speechLanguage=="en-US",onClick={vm.speechLanguage("en-US")},label={Text("Englisch")},enabled=!s.busy)
@@ -313,7 +355,7 @@ private val shape=RoundedCornerShape(20.dp)
             TextButton(onClick=vm::useAndroidRecognition,enabled=!s.busy){Text("Android-Erkennung statt Whisper verwenden")}
         }
         OutlinedButton(onClick={onSpeech("asr")},enabled=!s.busy){Text("Optionales Whisper-ZIP importieren")}
-        OutlinedButton(onClick={onSpeech("tts")},enabled=!s.busy){Text("Optionale Piper-Stimme importieren")}
+        OutlinedButton(onClick={onSpeech("tts")},enabled=!s.busy){Text("Piper-Stimme importieren (.tar.bz2 / ZIP)")}
         HorizontalDivider(color=panel)
         val activity=LocalActivity.current as? MainActivity
         var appLock by remember { mutableStateOf(activity?.lockEnabled()==true) }
@@ -335,33 +377,55 @@ private val shape=RoundedCornerShape(20.dp)
     var text by remember { mutableStateOf(initial) };var kind by remember { mutableStateOf(initialKind) }
     AlertDialog(onDismissRequest=onDismiss,title={Text("Gedächtnis bearbeiten")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(text,{text=it},label={Text("Information")},minLines=3,maxLines=8)
-        OutlinedTextField(kind,{kind=it},label={Text("Art: Fakt / Ziel / Projekt / Entscheidung")})
+        OutlinedTextField(kind,{kind=it},label={Text("Kategorie")})
         Text(source?.let { "Quelle: Gesprächsnachricht #$it" } ?: "Quelle: manuell",color=muted,fontSize=11.sp)
-        Text("Prüfe mögliche Widersprüche. Speichere nur, was JARVIS später verwenden soll.",fontSize=12.sp,color=muted)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected=kind=="Fakt",onClick={kind="Fakt"},label={Text("Fakt")})
+            FilterChip(selected=kind=="Begriff",onClick={kind="Begriff"},label={Text("Begriff")})
+        }
     }},confirmButton={TextButton(onClick={onSave(text,kind)},enabled=text.isNotBlank()){Text("Speichern")}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
 }
-@Composable private fun TaskDialog(json: String,onDismiss: ()->Unit,initialCategory: String="Allgemein",onSave: (String,String)->Unit) {
-    val initial=remember(json) { runCatching { ReminderAction.parse(json,Instant.MIN) }.getOrNull() }
-    var title by remember { mutableStateOf(initial?.title ?: "") }
-    var date by remember { mutableStateOf((initial?.local?.toLocalDate() ?: LocalDate.now().plusDays(1)).toString()) }
-    var time by remember { mutableStateOf(initial?.local?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "17:00") }
-    var zone by remember { mutableStateOf(initial?.zone?.id ?: ZoneId.systemDefault().id) }
-    var repeat by remember { mutableStateOf(initial?.repeat ?: "none") }
-    var category by remember { mutableStateOf(initialCategory) }
-    var error by remember { mutableStateOf(if(json.isNotBlank()&&initial==null) "Modellvorschlag ungültig. Keine Aktion ausgeführt; bitte Termin selbst eintragen." else "") }
-    AlertDialog(onDismissRequest=onDismiss,title={Text("Erinnerung bestätigen")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(title,{title=it},label={Text("Aufgabe")},maxLines=3)
-        OutlinedTextField(date,{date=it},label={Text("Datum · JJJJ-MM-TT")},singleLine=true)
-        OutlinedTextField(time,{time=it},label={Text("Uhrzeit · HH:mm")},singleLine=true)
-        OutlinedTextField(zone,{zone=it},label={Text("Zeitzone · z. B. Europe/Berlin")},singleLine=true)
-        OutlinedTextField(category,{category=it},label={Text("Kategorie")},singleLine=true)
-        Row { listOf("none" to "Einmal","daily" to "Täglich","weekly" to "Wöchentlich").forEach { (key,label) -> FilterChip(selected=repeat==key,onClick={repeat=key},label={Text(label,fontSize=10.sp)}) } }
-        Text("Die Uhrzeit bleibt an die eingetragene Zeitzone gebunden. Prüfe Datum und Zone vor dem Speichern.",fontSize=11.sp,color=muted)
-        if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,fontSize=11.sp)
-    }},confirmButton={TextButton(onClick={
-        val j=JSONObject().put("action","reminder").put("title",title).put("localDateTime","${date}T${time}").put("zone",zone).put("repeat",repeat).toString()
-        try { ReminderAction.parse(j); onSave(j,category) } catch(e: Exception) { error=e.message ?: "Bitte Datum und Uhrzeit prüfen" }
-    }){Text("Geprüft · Speichern")}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
+@Composable private fun TaskDialog(json: String,onDismiss: ()->Unit,existing: Task?=null,onSave: (String,ReminderAction?,String)->Unit) {
+    val proposal=remember(json) { runCatching { ReminderAction.parse(json,Instant.MIN) }.getOrNull() }
+    val local=remember(existing,proposal) {
+        existing?.local?.takeIf(String::isNotBlank)?.let(LocalDateTime::parse) ?: proposal?.local
+    }
+    var setReminder by remember { mutableStateOf(local!=null || json.isNotBlank()) }
+    var title by remember { mutableStateOf(existing?.title ?: proposal?.title.orEmpty()) }
+    var date by remember { mutableStateOf((local?.toLocalDate() ?: LocalDate.now().plusDays(1)).toString()) }
+    var time by remember { mutableStateOf(local?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "17:00") }
+    var zone by remember { mutableStateOf(existing?.zone ?: proposal?.zone?.id ?: ZoneId.systemDefault().id) }
+    var repeat by remember { mutableStateOf(existing?.repeat ?: proposal?.repeat ?: "none") }
+    var category by remember { mutableStateOf(existing?.category ?: "Allgemein") }
+    var error by remember { mutableStateOf(if(json.isNotBlank()&&proposal==null) "Bitte trage Titel und Uhrzeit ein." else "") }
+    AlertDialog(onDismissRequest=onDismiss,title={Text(if(existing==null) "Aufgabe hinzufügen" else "Aufgabe bearbeiten")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(title,{title=it},label={Text("Aufgabe")},maxLines=3)
+            OutlinedTextField(category,{category=it},label={Text("Kategorie")},singleLine=true)
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("Erinnerung mit Datum und Uhrzeit",Modifier.weight(1f))
+                Switch(checked=setReminder,onCheckedChange={setReminder=it;error=""})
+            }
+            if(setReminder) {
+                OutlinedTextField(date,{date=it},label={Text("Datum · JJJJ-MM-TT")},singleLine=true)
+                OutlinedTextField(time,{time=it},label={Text("Uhrzeit · HH:mm")},singleLine=true)
+                OutlinedTextField(zone,{zone=it},label={Text("Zeitzone")},singleLine=true)
+                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    listOf("none" to "Einmal","daily" to "Täglich","weekly" to "Wöchentlich").forEach { (key,label) ->
+                        FilterChip(selected=repeat==key,onClick={repeat=key},label={Text(label,fontSize=10.sp)})
+                    }
+                }
+            }
+            if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,fontSize=11.sp)
+        }
+    },confirmButton={TextButton(enabled=title.isNotBlank(),onClick={
+        try {
+            require(title.trim().length <= 200) { "Die Aufgabe darf maximal 200 Zeichen lang sein." }
+            val reminder = if(setReminder) ReminderAction.parse(JSONObject().put("action","reminder")
+                .put("title",title).put("localDateTime","${date}T${time}").put("zone",zone).put("repeat",repeat).toString()) else null
+            onSave(title,reminder,category)
+        } catch(e: Exception) { error=e.message ?: "Bitte Datum und Uhrzeit prüfen." }
+    }) { Text("Speichern") }},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
 }
 @Composable private fun CardDialog(onDismiss: ()->Unit,onSave: (String,String)->Unit) {
     var q by remember { mutableStateOf("") };var a by remember { mutableStateOf("") }
@@ -376,10 +440,10 @@ Lade ein Qwen3.5-4B-GGUF in Q4_K_M herunter. Für 8B teste Qwen3-8B Q4_K_M mit 2
 Starte mit 4096 Kontexttokens, 6 Threads und 512 Antworttokens. Bei Speichermangel Kontext oder Modellgröße reduzieren. Längere Chats können den Kontext füllen; starte dann ein neues Gespräch. Das Archiv bleibt erhalten. Nur die letzten 24 Nachrichten werden übergeben. Die Berechnung endet beim Verlassen der App.
 
 2 · Spracheingabe
-Tippe im Chat auf das Mikrofon und erlaube den Zugriff. Android benötigt eine lokale Spracherkennung mit heruntergeladener Sprache. Alternativ unterstützt Sherpa-ONNX 1.12.20 lokale Whisper-Modelle. Bereite ein multilingual-whisper-tiny/base-Paket nach der Sherpa-Dokumentation vor. ZIP-Inhalt in einem Ordner: encoder.int8.onnx, decoder.int8.onnx, tokens.txt. Falls die Originalnamen Modellpräfixe enthalten, benenne die beiden ONNX-Dateien entsprechend um. Englische .en-Modelle sind nicht für Deutsch geeignet. ZIP importieren, Mikrofon erlauben, Aufnahme starten und erneut tippen zum Beenden (maximal 45 Sekunden). Den erkannten Text vor dem Senden prüfen.
+Tippe im Chat auf das Mikrofon und erlaube den Zugriff. Android benötigt eine lokale Spracherkennung mit heruntergeladener Sprache. Alternativ unterstützt Sherpa-ONNX 1.12.20 lokale Whisper-Modelle. Bereite ein multilingual-whisper-tiny/base-Paket nach der Sherpa-Dokumentation vor. ZIP-Inhalt in einem Ordner: encoder.int8.onnx, decoder.int8.onnx, tokens.txt. Falls die Originalnamen Modellpräfixe enthalten, benenne die beiden ONNX-Dateien entsprechend um. Englische .en-Modelle sind nicht für Deutsch geeignet. ZIP importieren, Mikrofon erlauben, Aufnahme starten und erneut tippen zum Beenden (maximal 45 Sekunden). Das Diktat erscheint direkt im Eingabefeld.
 
 3 · Sprachausgabe
-Die App liest Antworten mit einer lokalen Android-Stimme automatisch vor. Unter Optionen kannst du die Stimme auswählen, testen und automatisches Vorlesen ausschalten. Optional kannst du ein für Sherpa-ONNX aufbereitetes VITS/Piper-Paket als ZIP importieren. Im selben Ordner: model.onnx, tokens.txt und espeak-ng-data/. Ein beliebiges Piper-ONNX allein reicht nicht. Beachte die eigene Lizenz des Stimm-Modells. Vorlesen startet über das Lautsprechersymbol, Stopp beendet es.
+Die App liest Antworten mit einer lokalen Android-Stimme automatisch vor. Unter Optionen kannst du die Stimme auswählen, testen und automatisches Vorlesen ausschalten. Für eine männliche Stimme lade das Sherpa-Piper-Paket Thorsten Medium und importiere die tar.bz2-Datei direkt unter Optionen. ZIP-Dateien mit ONNX-Modell, tokens.txt und espeak-ng-data/ werden ebenfalls unterstützt. Ein beliebiges Piper-ONNX allein reicht nicht. Beachte die eigene Lizenz des Stimm-Modells. Vorlesen startet über das Lautsprechersymbol, Stopp beendet es.
 
 4 · Aufgaben und Quellen
 Erlaube Benachrichtigungen und gegebenenfalls exakte Alarme. Samsung kann bei Energiesparregeln Ausführungen verzögern. Nach erzwungenem Stopp die App erneut öffnen. Aufgaben ohne exakte Berechtigung nutzen einen ungenauen Alarm und WorkManager als Fallback.

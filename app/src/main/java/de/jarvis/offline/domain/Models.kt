@@ -48,10 +48,19 @@ fun reviewStage(stage: Int, remembered: Boolean): Pair<Int, Long> {
 
 /** Deliberately narrow, deterministic grammar: ambiguous requests are never scheduled. */
 fun germanReminder(text: String, now: ZonedDateTime): ReminderAction? {
-    val pattern=Regex("(?i)^(?:jarvis[, ]+)?erinnere mich (heute|morgen|übermorgen|\\d{4}-\\d{2}-\\d{2}) um (\\d{1,2})(?::(\\d{2}))?(?: uhr)? (?:daran[, ]+)?(.+)$")
+    val intro = "(?:erinnere mich|erinnerung|termin(?: eintragen)?|aufgabe(?: hinzufügen)?|(?:erstelle|füge hinzu) (?:einen termin|eine aufgabe))"
+    val days = "heute|morgen|übermorgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|\\d{4}-\\d{2}-\\d{2}"
+    val pattern = Regex("(?i)^(?:jarvis[, ]+)?$intro[: ]+($days) um (\\d{1,2})(?::(\\d{2}))?(?: uhr)?[,: ]+(?:daran[:, ]*)?(.+)$")
     val match=pattern.matchEntire(text.trim()) ?: return null
     val day=match.groupValues[1].lowercase()
-    val date=when(day) { "heute"->now.toLocalDate();"morgen"->now.toLocalDate().plusDays(1);"übermorgen"->now.toLocalDate().plusDays(2);else->LocalDate.parse(day) }
+    val weekdays = listOf("montag","dienstag","mittwoch","donnerstag","freitag","samstag","sonntag")
+    val date = when(day) {
+        "heute" -> now.toLocalDate()
+        "morgen" -> now.toLocalDate().plusDays(1)
+        "übermorgen" -> now.toLocalDate().plusDays(2)
+        in weekdays -> now.toLocalDate().with(java.time.temporal.TemporalAdjusters.nextOrSame(DayOfWeek.of(weekdays.indexOf(day)+1)))
+        else -> LocalDate.parse(day)
+    }
     val local=date.atTime(match.groupValues[2].toInt(),match.groupValues[3].ifBlank { "0" }.toInt())
     val title=match.groupValues[4].trim().removePrefix("zu ").take(200)
     require(title.isNotBlank())
