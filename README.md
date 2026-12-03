@@ -4,14 +4,20 @@ Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp
 
 Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
-## JARVIS 0.1.2
+## JARVIS Test 0.1.2
+
+[ARM64-Test-APK herunterladen](downloads/JARVIS-0.1.2-test-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.2-test.txt)
+
+Die Test-APK erscheint als **JARVIS Test** neben der bisherigen App. Der ursprüngliche Release-Schlüssel steht für diesen Testbuild nicht zur Verfügung. Chats und Modelle der bisherigen App liegen weiterhin in ihrem eigenen Speicher. Importiere deine GGUF-Datei auch in der Test-App und probiere im Chat beispielsweise **Accountability** oder **Verhältnismäßigkeit**.
 
 - **Begriffe DE/EN** ist der Startmodus. Ein Begriff genügt für eine Erklärung und zweisprachige Beispiele. Den Modus kannst du oben im Chat wechseln.
 - Das Mikrofon verwendet ab Android 12 die lokale Android-Spracherkennung. Erkennungsdienst und Sprachpakete müssen auf dem Gerät vorhanden sein. Erkannten Text übernimmst du nach der Vorschau ins Eingabefeld. Whisper ist weiterhin als optionaler Import verfügbar.
 - Antworten werden standardmäßig mit einer installierten Android-Offline-Stimme vorgelesen. In **Optionen → Offline-Sprache** kannst du eine Stimme testen oder wechseln, Deutsch bzw. Englisch einstellen und automatisches Vorlesen ausschalten. Die Standardstimme wird etwas tiefer wiedergegeben. Die verfügbaren Stimmen hängen vom Gerät ab.
 - Die ARM64-Engine verwendet Standard-CPU-Puffer für quantisierte Gewichte und eine Wiederholungsstrafe beim Sampling. Wenn die Ausgabe in eine Schleife gerät, bricht der Chat mit einer Meldung ab. Der private Chatverlauf speichert die verworfene Antwort nicht. Die konkrete Ursache des ursprünglichen Fehlers auf dem S24 Ultra ist noch offen.
 
-## Downloads
+Der ARM64-Build, die APK-Signatur, 16-KiB-Alignment und alle 28 JVM-Tests wurden geprüft. Android Lint meldet keine Fehler. Ein Linux-JNI-Test mit Qwen3.5-0.8B lieferte unterschiedliche Antworten auf unterschiedliche Fragen. Inferenz, Spracheingabe und Ausgabe auf dem Galaxy S24 Ultra stehen noch zur Geräteprüfung aus.
+
+## Downloads der bisherigen Release-Version
 
 Die Dateien sind ohne Zugriff auf die Cloud-Arbeitsumgebung direkt auf GitHub erhältlich:
 
@@ -81,7 +87,7 @@ sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.0.13004108' 'cmak
 ./gradlew :app:assembleRelease
 ```
 
-`assembleRelease` erstellt absichtlich eine **unsignierte** APK. Eigenen Keystore außerhalb des Repositorys erzeugen, `zipalign` und `apksigner sign` verwenden. Die fertige gelieferte APK wurde separat signiert. Der Wrapper prüft den offiziellen Gradle-SHA-256. Die Sherpa-AAR ist im Archiv enthalten und ihr SHA-256 ist gepinnt. llama.cpp-Quellen sind im vollständigen Quellcodearchiv enthalten; alternativ lädt das Skript den exakten Commit über HTTPS. Es werden keine Trust-/TLS-Prüfungen deaktiviert.
+`assembleRelease` erstellt standardmäßig eine **unsignierte** APK. `./gradlew -PsideBySide :app:assembleRelease` erstellt die separat installierbare, mit dem lokalen Debug-Schlüssel signierte ARM64-Test-APK im Release-Modus. Eigenen Keystore außerhalb des Repositorys erzeugen, `zipalign` und `apksigner sign` verwenden. Die fertige gelieferte APK wurde separat signiert. Der Wrapper prüft den offiziellen Gradle-SHA-256. Die Sherpa-AAR ist im Archiv enthalten und ihr SHA-256 ist gepinnt. llama.cpp-Quellen sind im vollständigen Quellcodearchiv enthalten; alternativ lädt das Skript den exakten Commit über HTTPS. Es werden keine Trust-/TLS-Prüfungen deaktiviert.
 
 Für einen x86_64-Emulator: `./gradlew -PtestX86 :app:assembleDebug :app:connectedDebugAndroidTest`. Diese Test-APK ist nicht die arm64-Download-APK. Release immer **ohne** `-PtestX86` bauen. Die optionale Buildvariable existiert nur für Entwicklungstests.
 

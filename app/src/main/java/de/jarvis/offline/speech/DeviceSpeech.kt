@@ -24,8 +24,10 @@ internal class DeviceSpeech(private val context: Context) {
 
     suspend fun recognize(language: String, active: () -> Boolean): String = withContext(Dispatchers.Main.immediate) {
         if (!active()) return@withContext ""
-        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            error("Die lokale Android-Spracherkennung benötigt Android 12. Du kannst ein Whisper-ZIP importieren.")
+        }
+        check(SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
             "Keine lokale Android-Spracherkennung verfügbar. Installiere ein Offline-Sprachpaket in Android oder importiere optional ein Whisper-ZIP."
         }
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
