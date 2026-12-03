@@ -1,0 +1,160 @@
+package de.jarvis.offline.speech
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+
+internal class DeviceSpeech(private val context: Context) {
+    // Android speech services are created, controlled and released on the main thread.
+    private var recognition: SpeechRecognizer? = null
+    private var recognitionResult: CompletableDeferred<String>? = null
+    private var playbackResult: CompletableDeferred<Boolean>? = null
+
+    suspend fun recognize(language: String, active: () -> Boolean): String = withContext(Dispatchers.Main.immediate) {
+        if (!active()) return@withContext ""
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            "Keine lokale Android-Spracherkennung verfügbar. Installiere ein Offline-Sprachpaket in Android oder importiere optional ein Whisper-ZIP."
+        }
+        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        val result = CompletableDeferred<String>()
+        recognition = recognizer
+        recognitionResult = result
+        try {
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onResults(results: Bundle?) {
+                    result.complete(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull().orEmpty())
+                }
+
+                override fun onError(error: Int) {
+                    val message = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                            "Keine Sprache erkannt. Tippe auf das Mikrofon und sprich erneut."
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                            "Offline-Sprache ${Locale.forLanguageTag(language).displayLanguage} fehlt. Installiere sie in den Android-Spracheinstellungen."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Android hat den Mikrofonzugriff verweigert."
+                        else -> "Lokale Spracherkennung fehlgeschlagen (Android-Code $error)."
+                    }
+                    result.completeExceptionally(IllegalStateException(message))
+                }
+
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+            recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            })
+            withTimeoutOrNull(45_000) { result.await() }
+                ?: error("Zeitlimit der Spracheingabe erreicht. Bitte kürzer sprechen.")
+        } finally {
+            recognition = null
+            recognitionResult = null
+            recognizer.destroy()
+        }
+    }
+
+    fun finishRecognition() { recognition?.stopListening() }
+
+    fun cancel() {
+        recognitionResult?.cancel()
+        recognition?.cancel()
+        playbackResult?.cancel()
+    }
+
+    suspend fun voices(language: String): List<String> = withTts { tts ->
+        offlineVoices(tts, language).map { it.name }.sorted()
+    }
+
+    suspend fun speak(text: String, language: String, voice: String, active: () -> Boolean) = withTts { tts ->
+        if (!active()) return@withTts
+        val voices = offlineVoices(tts, language)
+        val selected = if (voice.isBlank()) {
+            voices.firstOrNull { it.name == tts.defaultVoice?.name }
+                ?: voices.maxWithOrNull(compareBy<Voice> { it.quality }.thenBy { it.name })
+        } else voices.firstOrNull { it.name == voice }
+        check(selected != null && tts.setVoice(selected) == TextToSpeech.SUCCESS) {
+            "Offline-Stimme fehlt. Lade eine Stimme in den Android-Text-in-Sprache-Einstellungen oder wähle unter Optionen eine verfügbare Stimme."
+        }
+        tts.setPitch(if (voice.isBlank()) 0.85f else 1f)
+        tts.setSpeechRate(0.94f)
+        val finished = CompletableDeferred<Boolean>()
+        playbackResult = finished
+        val chunks = splitForPlayback(text.take(8000), TextToSpeech.getMaxSpeechInputLength())
+        check(chunks.isNotEmpty()) { "Kein Text zum Vorlesen vorhanden." }
+        val lastId = chunks.lastIndex.toString()
+        try {
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId == lastId) finished.complete(true)
+                }
+                @Deprecated("Needed for older speech engines")
+                override fun onError(utteranceId: String?) { finished.complete(false) }
+                override fun onError(utteranceId: String?, errorCode: Int) { finished.complete(false) }
+            })
+            chunks.forEachIndexed { index, chunk ->
+                check(tts.speak(chunk, TextToSpeech.QUEUE_ADD, null, index.toString()) == TextToSpeech.SUCCESS) {
+                    "Android-Sprachausgabe konnte nicht gestartet werden."
+                }
+            }
+            check(withTimeoutOrNull(600_000) { finished.await() } == true) { "Android-Sprachausgabe unterbrochen." }
+        } finally {
+            playbackResult = null
+            tts.stop()
+        }
+    }
+
+    private fun offlineVoices(tts: TextToSpeech, language: String): List<Voice> {
+        val locale = Locale.forLanguageTag(language)
+        return tts.voices.orEmpty().filter {
+            it.locale.language == locale.language && !it.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+        }
+    }
+
+    private suspend fun <T> withTts(block: suspend (TextToSpeech) -> T): T = withContext(Dispatchers.Main.immediate) {
+        val initialized = CompletableDeferred<Int>()
+        val tts = TextToSpeech(context) { initialized.complete(it) }
+        try {
+            check(withTimeoutOrNull(10_000) { initialized.await() } == TextToSpeech.SUCCESS) {
+                "Android-Sprachausgabe ist nicht verfügbar."
+            }
+            block(tts)
+        } finally {
+            tts.shutdown()
+        }
+    }
+
+    private fun splitForPlayback(text: String, limit: Int): List<String> {
+        val chunks = mutableListOf<String>()
+        var remaining = text.trim()
+        while (remaining.length > limit) {
+            val end = remaining.lastIndexOf(' ', limit).takeIf { it > 0 }
+                ?: if (remaining[limit - 1].isHighSurrogate()) limit - 1 else limit
+            chunks += remaining.substring(0, end)
+            remaining = remaining.substring(end).trimStart()
+        }
+        if (remaining.isNotEmpty()) chunks += remaining
+        return chunks
+    }
+}

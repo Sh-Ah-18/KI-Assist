@@ -2,7 +2,14 @@
 
 Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp-JNI-Anbindung. Keine Internetberechtigung, kein Backend, keine Cloud-APIs, kein Konto und keine simulierten Antworten. Zielgerät: Samsung Galaxy S24 Ultra, Snapdragon 8 Gen 3, arm64-v8a.
 
-Dies ist die erste implementierte Version mit Startkorrektur (0.1.1), **noch nicht die vollständige Produktbeschreibung**. Insbesondere Geräteleistung, Sprachen und Erinnerungszustellung müssen auf dem S24 Ultra abgenommen werden. Der tatsächliche Prüfstand steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
+Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
+
+## JARVIS 0.1.2
+
+- **Begriffe DE/EN** ist der Startmodus. Ein Begriff genügt für eine Erklärung und zweisprachige Beispiele. Den Modus kannst du oben im Chat wechseln.
+- Das Mikrofon verwendet ab Android 12 die lokale Android-Spracherkennung. Erkennungsdienst und Sprachpakete müssen auf dem Gerät vorhanden sein. Erkannten Text übernimmst du nach der Vorschau ins Eingabefeld. Whisper ist weiterhin als optionaler Import verfügbar.
+- Antworten werden standardmäßig mit einer installierten Android-Offline-Stimme vorgelesen. In **Optionen → Offline-Sprache** kannst du eine Stimme testen oder wechseln, Deutsch bzw. Englisch einstellen und automatisches Vorlesen ausschalten. Die Standardstimme wird etwas tiefer wiedergegeben. Die verfügbaren Stimmen hängen vom Gerät ab.
+- Die ARM64-Engine verwendet Standard-CPU-Puffer für quantisierte Gewichte und eine Wiederholungsstrafe beim Sampling. Wenn die Ausgabe in eine Schleife gerät, bricht der Chat mit einer Meldung ab. Der private Chatverlauf speichert die verworfene Antwort nicht. Die konkrete Ursache des ursprünglichen Fehlers auf dem S24 Ultra ist noch offen.
 
 ## Downloads
 
@@ -39,9 +46,9 @@ Die APK enthält keine Modellgewichte. Nach der Installation eine lokale GGUF-Da
 - Aufgaben erstellen, bearbeiten, erledigen, löschen und täglich/wöchentlich wiederholen. Validierte JSON-Vorschläge führen erst nach expliziter Bestätigung zur App-Aktion.
 - Enge deterministische deutsche Datumsgrammatik: `Erinnere mich morgen um 17 Uhr daran, Datenstrukturen zu lernen.` Auch `heute`, `übermorgen` oder ISO-Datum. Diese Funktion braucht kein LLM. Unklare Angaben lösen keine automatische Erinnerung aus.
 - AlarmManager mit exakten Alarmen, wenn erlaubt, sonst ungenauer Alarm; WorkManager als verzögerter Fallback. Wiederherstellung nach Neustart/Zeitänderung, doppelte Auslieferung unterdrückt.
-- Push-to-Talk (maximal 45 Sekunden) mit Sherpa-ONNX Whisper. Erkannten Text vor dem Senden prüfen. Sherpa-VITS/Piper-Sprachausgabe mit Stopp. Separate lokale Modellpakete erforderlich; siehe Modellanleitung.
+- Lokale Android-Spracheingabe und -ausgabe mit DE/EN-Auswahl, automatischem Vorlesen, Stopp und optionalem Sherpa-ONNX Whisper-/Piper-Import. Siehe Modellanleitung.
 - PDF-/UTF-8-TXT-Import, echte PDF-Seitennummern, verschlüsselte FTS5-Abschnitte, begrenzter Kontextabruf und Quellenreferenzen. Bild-PDFs werden als OCR-Fall erkannt.
-- Lernkarten mit Selbstbewertung und Wiederholungsintervallen; promptbasierter Lern-, Kommunikationscoach- und Gewohnheitsmodus.
+- Zweisprachige Begriffserklärungen mit Beispielen. Lernkarten mit Selbstbewertung und Wiederholungsintervallen; promptbasierter Lern-, Kommunikationscoach- und Gewohnheitsmodus.
 - Optionaler Schutz per Android-Biometrie/Gerätesperre, Screenshot-Schutz, deaktiviertes Cloud-Backup und ausgeschlossene Geräteübertragung.
 - Vollständiger eigener Inhalts-Export als bewusst unverschlüsselte JSON-Datei; Löschen von lokalen Inhalten und importierten Modellen.
 

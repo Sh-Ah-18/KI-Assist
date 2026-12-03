@@ -14,13 +14,13 @@ class Speech {
     fun stopRecording() { recording.set(false) }
     fun stopSpeaking() { speaking.set(false); try { track?.stop(); track?.flush() } catch(_:IllegalStateException) {} }
     @Suppress("MissingPermission")
-    fun recordAndRecognize(root: String): String {
+    fun recordAndRecognize(root: String, language: String): String {
         val base=File(root); require(base.isDirectory) { "Zuerst ein lokales Whisper-Sprachpaket importieren" }
         val encoder=base.walkTopDown().first { it.name=="encoder.int8.onnx" }
         val dir=encoder.parentFile!!
         require(File(dir,"decoder.int8.onnx").isFile && File(dir,"tokens.txt").isFile) { "Sprachpaket ist unvollständig" }
         val recognizer=OfflineRecognizer(config=OfflineRecognizerConfig(modelConfig=OfflineModelConfig(
-            whisper=OfflineWhisperModelConfig(encoder=encoder.path,decoder=File(dir,"decoder.int8.onnx").path,language="de",task="transcribe"),tokens=File(dir,"tokens.txt").path,numThreads=4)))
+            whisper=OfflineWhisperModelConfig(encoder=encoder.path,decoder=File(dir,"decoder.int8.onnx").path,language=language,task="transcribe"),tokens=File(dir,"tokens.txt").path,numThreads=4)))
         try {
             val min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
             check(min>0) { "Mikrofonformat nicht verfügbar" }
