@@ -355,6 +355,9 @@ private val shape=RoundedCornerShape(20.dp)
             TextButton(onClick=vm::useAndroidRecognition,enabled=!s.busy){Text("Android-Erkennung statt Whisper verwenden")}
         }
         OutlinedButton(onClick={onSpeech("asr")},enabled=!s.busy){Text("Optionales Whisper-ZIP importieren")}
+        if (s.piperInstalled && !s.usePiper) {
+            TextButton(onClick=vm::useImportedPiper,enabled=!s.busy){Text("Importierte Piper-Stimme verwenden")}
+        }
         OutlinedButton(onClick={onSpeech("tts")},enabled=!s.busy){Text("Piper-Stimme importieren (.tar.bz2 / ZIP)")}
         HorizontalDivider(color=panel)
         val activity=LocalActivity.current as? MainActivity
@@ -364,6 +367,13 @@ private val shape=RoundedCornerShape(20.dp)
             Switch(checked=appLock,onCheckedChange={ enabled -> activity?.changeLock(enabled) { appLock=it } })
         }
         Text("Deine Daten",fontSize=19.sp,fontWeight=FontWeight.Medium)
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatisch aus dem Chat speichern",fontSize=14.sp)
+                Text("Erkannte persönliche Angaben, Aufgaben, Begriffe und Lernkarten",fontSize=12.sp,color=muted)
+            }
+            Switch(checked=s.autoSave,onCheckedChange=vm::autoSave,enabled=!s.busy)
+        }
         OutlinedButton(onClick=onExport,enabled=!s.busy){Text("Alle Inhalte als JSON exportieren")}
         TextButton(onClick=onDelete,enabled=!s.busy){Text("Alle lokalen Inhalte löschen",color=MaterialTheme.colorScheme.error)}
         TextButton(onClick=onLicenses){Text("Open-Source-Lizenzen")}

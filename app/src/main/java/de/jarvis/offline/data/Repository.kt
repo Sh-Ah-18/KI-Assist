@@ -82,6 +82,27 @@ class Repository(val context: Context) : java.io.Closeable {
         if(id==null) db.execSQL("INSERT INTO memories(text,source,kind) VALUES(?,?,?)",arrayOf<Any?>(text,source,kind))
         else db.execSQL("UPDATE memories SET text=?,kind=? WHERE id=?",arrayOf<Any?>(text,kind,id))
     }
+    @Synchronized internal fun rememberIfNew(text: String, source: Long?, kind: String, topic: String? = null): Boolean {
+        val key = entryKey(text)
+        val topicKey = topic?.let(::entryKey)
+        if(memories().any {
+            it.kind.equals(kind,true) && (entryKey(it.text)==key ||
+                (topicKey!=null && entryKey(it.text.substringBefore(':'))==topicKey))
+        }) return false
+        saveMemory(text,source,kind)
+        return true
+    }
+    @Synchronized internal fun saveTaskIfNew(title: String, action: ReminderAction?): Long? {
+        val key = entryKey(title)
+        if(tasks().any { !it.done && entryKey(it.title)==key && it.local==action?.local?.toString().orEmpty() &&
+                (action==null || (it.zone==action.zone.id && it.repeat==action.repeat)) }) return null
+        return saveTask(title,action,"Allgemein")
+    }
+    @Synchronized internal fun addCardIfNew(question: String, answer: String): Boolean {
+        if(cards().any { entryKey(it.question)==entryKey(question) }) return false
+        addCard(question,answer)
+        return true
+    }
     @Synchronized fun deleteMemory(id: Long) { db.execSQL("DELETE FROM memories WHERE id=?",arrayOf<Any?>(id)) }
     @Synchronized fun tasks(): List<Task> = db.rawQuery("SELECT id,title,local,zone,repeat,done,category FROM tasks ORDER BY local",null).use { c -> buildList { while(c.moveToNext()) add(Task(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getInt(5)==1,c.getString(6))) } }
     @Synchronized fun saveTask(title: String, action: ReminderAction?, category: String): Long =

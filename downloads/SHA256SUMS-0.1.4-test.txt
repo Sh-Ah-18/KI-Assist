@@ -1,0 +1,1 @@
+7c24f2124e0399dd2c6709f8d5f8eeeca9240ca34f68d881db0cb6c71b4cb503  JARVIS-0.1.4-test-arm64.apk
