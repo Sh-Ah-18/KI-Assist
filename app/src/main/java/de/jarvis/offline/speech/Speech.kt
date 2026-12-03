@@ -8,11 +8,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 class Speech {
     private val recording=AtomicBoolean(false)
     private val speaking=AtomicBoolean(false)
-    @Volatile private var track: AudioTrack? = null
     fun prepareRecording() { recording.set(true) }
     fun prepareSpeaking() { speaking.set(true) }
     fun stopRecording() { recording.set(false) }
-    fun stopSpeaking() { speaking.set(false); try { track?.stop(); track?.flush() } catch(_:IllegalStateException) {} }
+    fun stopSpeaking() { speaking.set(false) }
     @Suppress("MissingPermission")
     fun recordAndRecognize(root: String, language: String): String {
         val base=File(root); require(base.isDirectory) { "Zuerst ein lokales Whisper-Sprachpaket importieren" }
@@ -54,20 +53,28 @@ class Speech {
             val output=AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setBufferSizeInBytes(AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_FLOAT).coerceAtLeast(rate*4)).setTransferMode(AudioTrack.MODE_STREAM).build()
-            track=output
             try {
+                check(output.state==AudioTrack.STATE_INITIALIZED) { "Audioausgabe konnte nicht gestartet werden." }
                 output.play()
                 var written=0L
-                tts.generateWithCallback(text.take(8000),callback={ samples ->
-                    if(!speaking.get()) 0 else {
-                        var pos=0
-                        while(pos<samples.size && speaking.get()) { val n=output.write(samples,pos,minOf(2048,samples.size-pos),AudioTrack.WRITE_BLOCKING); if(n<=0) break; pos+=n; written+=n }
-                        if(speaking.get()) 1 else 0
-                    }
-                })
+                var writeFailed=false
+                for (line in text.lineSequence().flatMap { it.chunked(400).asSequence() }) {
+                    if(!speaking.get() || writeFailed) break
+                    tts.generateWithCallback(line,callback={ samples ->
+                        var position=0
+                        while(position<samples.size && speaking.get()) {
+                            val count=output.write(samples,position,minOf(2048,samples.size-position),AudioTrack.WRITE_BLOCKING)
+                            if(count<=0) { writeFailed=true; break }
+                            position+=count
+                            written+=count
+                        }
+                        if(speaking.get() && position==samples.size) 1 else 0
+                    })
+                }
+                check(!writeFailed || !speaking.get()) { "Audio konnte nicht wiedergegeben werden." }
                 val deadline=System.nanoTime()+10_000_000_000L
                 while(speaking.get() && output.playbackHeadPosition.toLong()<written && System.nanoTime()<deadline) Thread.sleep(15)
-            } finally { output.stop(); output.release(); track=null }
+            } finally { try { output.stop() } finally { output.release() } }
         } finally { speaking.set(false); tts.release() }
     }
 }

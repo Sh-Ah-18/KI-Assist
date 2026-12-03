@@ -4,6 +4,17 @@ Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp
 
 Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
+## JARVIS Test 0.1.4
+
+[ARM64-Test-APK herunterladen](downloads/JARVIS-0.1.4-test-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.4-test.txt)
+
+Über **JARVIS Test 0.1.3** installieren. Die Test-App verwendet dieselbe Paket-ID und Signatur.
+
+- Aufnahme und Vorlesen laufen in einem eigenen privaten App-Prozess. Stirbt der Audioprozess, meldet der Chat den Fehler. Bei Piper versucht JARVIS die Wiedergabe mit der lokalen Android-Stimme. Nach einem Whisper-Fehler nutzt der nächste Mikrofontipp die Android-Erkennung. Importierte Stimmen bleiben für einen erneuten Versuch verfügbar.
+- Vor Piper und Whisper gibt JARVIS den Arbeitsspeicher des LLM frei. Für die Android-Stimme kann das LLM geladen bleiben.
+- **Automatisch aus dem Chat speichern** ist in den Optionen ein- und ausschaltbar. JARVIS speichert erkannte persönliche Aussagen wie „Ich wohne in Köln“ und konkrete Aufgaben wie „Ich muss morgen um 17 Uhr die Rechnung bezahlen“. Eine Aufgabe mit eindeutiger Uhrzeit wird als Erinnerung geplant. Ohne Uhrzeit bleibt sie als normale Aufgabe in der Liste.
+- Wenn JARVIS im Begriffsmodus einen Begriff erklärt oder eine passende Begriffsfrage beantwortet, speichert es eine Erklärung unter **Gedächtnis → Begriffe** und eine zugehörige **Lernkarte**. „Was weißt du über mich?“ zeigt die gespeicherten persönlichen Angaben. Die Einträge sind lokal bearbeitbar. Automatisch erzeugte Karten können wie manuelle Karten gelöscht werden.
+
 ## JARVIS Test 0.1.3
 
 [ARM64-Test-APK herunterladen](downloads/JARVIS-0.1.3-test-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.3-test.txt)
