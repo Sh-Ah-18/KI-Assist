@@ -20,7 +20,6 @@ internal class DeviceSpeech(private val context: Context) {
     // Android speech services are created, controlled and released on the main thread.
     private var recognition: SpeechRecognizer? = null
     private var recognitionResult: CompletableDeferred<String>? = null
-    private var playbackResult: CompletableDeferred<Boolean>? = null
 
     suspend fun recognize(language: String, active: () -> Boolean): String = withContext(Dispatchers.Main.immediate) {
         if (!active()) return@withContext ""
@@ -34,14 +33,19 @@ internal class DeviceSpeech(private val context: Context) {
         val result = CompletableDeferred<String>()
         recognition = recognizer
         recognitionResult = result
+        var partial = ""
         try {
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle?) {
                     result.complete(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull().orEmpty())
+                        ?.firstOrNull()?.takeIf(String::isNotBlank) ?: partial)
                 }
 
                 override fun onError(error: Int) {
+                    if (partial.isNotBlank() && error in setOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                        result.complete(partial)
+                        return
+                    }
                     val message = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                             "Keine Sprache erkannt. Tippe auf das Mikrofon und sprich erneut."
@@ -58,16 +62,24 @@ internal class DeviceSpeech(private val context: Context) {
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onPartialResults(partialResults: Bundle?) {
+                    partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.takeIf(String::isNotBlank)?.let { partial = it }
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
             recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
             })
-            withTimeoutOrNull(45_000) { result.await() }
-                ?: error("Zeitlimit der Spracheingabe erreicht. Bitte kürzer sprechen.")
+            withTimeoutOrNull(90_000) { result.await() } ?: run {
+                recognizer.stopListening()
+                withTimeoutOrNull(2_000) { result.await() } ?: partial
+            }
         } finally {
             recognition = null
             recognitionResult = null
@@ -80,7 +92,6 @@ internal class DeviceSpeech(private val context: Context) {
     fun cancel() {
         recognitionResult?.cancel()
         recognition?.cancel()
-        playbackResult?.cancel()
     }
 
     suspend fun voices(language: String): List<String> = withTts { tts ->
@@ -91,8 +102,8 @@ internal class DeviceSpeech(private val context: Context) {
         if (!active()) return@withTts
         val voices = offlineVoices(tts, language)
         val selected = if (voice.isBlank()) {
-            voices.firstOrNull { it.name == tts.defaultVoice?.name }
-                ?: voices.maxWithOrNull(compareBy<Voice> { it.quality }.thenBy { it.name })
+            voices.maxWithOrNull(compareBy<Voice> { it.quality }
+                .thenBy { it.name == tts.defaultVoice?.name }.thenBy { it.name })
         } else voices.firstOrNull { it.name == voice }
         check(selected != null && tts.setVoice(selected) == TextToSpeech.SUCCESS) {
             "Offline-Stimme fehlt. Lade eine Stimme in den Android-Text-in-Sprache-Einstellungen oder wähle unter Optionen eine verfügbare Stimme."
@@ -100,7 +111,6 @@ internal class DeviceSpeech(private val context: Context) {
         tts.setPitch(if (voice.isBlank()) 0.85f else 1f)
         tts.setSpeechRate(0.94f)
         val finished = CompletableDeferred<Boolean>()
-        playbackResult = finished
         val chunks = splitForPlayback(text.take(8000), TextToSpeech.getMaxSpeechInputLength())
         check(chunks.isNotEmpty()) { "Kein Text zum Vorlesen vorhanden." }
         val lastId = chunks.lastIndex.toString()
@@ -121,7 +131,6 @@ internal class DeviceSpeech(private val context: Context) {
             }
             check(withTimeoutOrNull(600_000) { finished.await() } == true) { "Android-Sprachausgabe unterbrochen." }
         } finally {
-            playbackResult = null
             tts.stop()
         }
     }

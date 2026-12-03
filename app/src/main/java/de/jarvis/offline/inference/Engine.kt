@@ -21,7 +21,7 @@ class Engine {
     @Volatile var stopped = false
     fun cancel() { stopped = true; NativeBridge.cancel() }
     suspend fun unload() = mutex.withLock { if(handle!=0L) NativeBridge.unload(handle); handle=0L; config="" }
-    suspend fun generate(path: String, context: Int, threads: Int, temperature: Float, maxTokens: Int, system: String, messages: List<Message>, onText: (String)->Unit) = mutex.withLock {
+    suspend fun generate(path: String, context: Int, threads: Int, temperature: Float, maxTokens: Int, system: String, messages: List<Message>, historyLimit: Int = 24, onText: (String)->Unit) = mutex.withLock {
         check(!stopped) { "Abgebrochen" }
         NativeBridge.resetCancel()
         val key="$path/$context/$threads"
@@ -32,7 +32,7 @@ class Engine {
         }
         if(stopped) return@withLock ""
         val recent = mutableListOf<Message>()
-        for (message in messages.takeLast(24).dropWhile { it.role!="user" }) {
+        for (message in messages.takeLast(historyLimit).dropWhile { it.role!="user" }) {
             if (message.role == "assistant" && isDegenerateResponse(message.text)) continue
             if (recent.lastOrNull()?.role == message.role) recent.removeAt(recent.lastIndex)
             recent += message
@@ -41,17 +41,22 @@ class Engine {
         val texts=arrayOf(system)+recent.map { it.text }
         val out=ByteArrayOutputStream()
         var degenerate = false
+        var lastUpdate = 0L
         NativeBridge.generate(handle,roles,texts,temperature,maxTokens,TokenCallback { bytes ->
             if (stopped) false else {
                 out.write(bytes)
-                val text = out.toString("UTF-8")
-                degenerate = isDegenerateResponse(text)
-                if (!degenerate) onText(text)
+                val now = System.nanoTime()
+                if (now - lastUpdate >= 50_000_000L) {
+                    lastUpdate = now
+                    val text = out.toString("UTF-8")
+                    degenerate = isDegenerateResponse(text)
+                    if (!degenerate) onText(text)
+                }
                 !degenerate
             }
         })
         val response = out.toString("UTF-8")
-        check(!degenerate) {
+        check(!degenerate && (stopped || !isDegenerateResponse(response))) {
             "Modell gerät in eine Wiederholung. Teste in einem neuen Chat ein vollständiges Instruct-GGUF (Q4_K_M)."
         }
         check(stopped || response.isNotBlank()) {

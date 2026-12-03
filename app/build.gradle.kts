@@ -8,8 +8,8 @@ android {
         resValue("string", "app_name", "JARVIS")
         minSdk = 28
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
         ndk { abiFilters += if(project.hasProperty("testX86")) "x86_64" else "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared"); cppFlags += "-std=c++17" } }
@@ -29,7 +29,7 @@ android {
             }
         }
     }
-    packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*"); jniLibs.useLegacyPackaging = false }
+    packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/versions/**", "META-INF/LICENSE*", "META-INF/NOTICE*"); jniLibs.useLegacyPackaging = false }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 dependencies {
@@ -44,6 +44,8 @@ dependencies {
     implementation("net.zetetic:sqlcipher-android:4.20.0")
     implementation("androidx.sqlite:sqlite:2.5.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("org.mnode.ical4j:ical4j:4.1.1")
+    implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation(files("libs/sherpa-onnx-1.12.20.aar"))
     testImplementation("junit:junit:4.13.2")

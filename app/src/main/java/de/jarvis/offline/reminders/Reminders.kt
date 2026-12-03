@@ -22,7 +22,7 @@ object Reminders {
     private fun intent(c: Context,id: Long): PendingIntent = PendingIntent.getBroadcast(c,id.toInt(),Intent(c,ReminderReceiver::class.java).putExtra("id",id),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     fun exact(c: Context): Boolean = Build.VERSION.SDK_INT<31 || c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     fun schedule(c: Context, task: Task) {
-        if(task.done) return
+        if(task.done || task.local.isEmpty()) return
         val at=LocalDateTime.parse(task.local).atZone(ZoneId.of(task.zone)).toInstant().toEpochMilli()
         val delay=(at-System.currentTimeMillis()).coerceAtLeast(0)
         val am=c.getSystemService(AlarmManager::class.java)
@@ -38,7 +38,7 @@ object Reminders {
     fun restore(c: Context,repo: Repository) { repo.tasks().filter { !it.done && repo.setting("fired.${it.id}","")!=it.local }.forEach { schedule(c,it) } }
     @Synchronized fun fire(c: Context,id: Long) {
         val repo=(c.applicationContext as JarvisApp).repository
-        val task=repo.tasks().firstOrNull { it.id==id && !it.done } ?: return
+        val task=repo.tasks().firstOrNull { it.id==id && !it.done && it.local.isNotEmpty() } ?: return
         val at=LocalDateTime.parse(task.local).atZone(ZoneId.of(task.zone)).toInstant()
         if(at.isAfter(Instant.now().plusSeconds(2)) || repo.setting("fired.$id","")==task.local) return
         if(Build.VERSION.SDK_INT>=33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) return

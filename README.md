@@ -4,6 +4,19 @@ Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp
 
 Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
+## JARVIS Test 0.1.3
+
+[ARM64-Test-APK herunterladen](downloads/JARVIS-0.1.3-test-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.3-test.txt)
+
+Über die bisherige **JARVIS Test 0.1.2** installieren. Die Test-App verwendet dieselbe Paket-ID und Signatur. Die Datenbank speichert Kalendertermine ab dieser Version in einer zusätzlichen Tabelle.
+
+- **Schnelle Antworten** begrenzt den Gesprächskontext und die Antwortlänge. Die Modelle bleiben beim Vorlesen geladen. Zum Einstieg für niedrige Latenz eignet sich [Qwen3-1.7B Q4_K_M](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) mit 2048 Kontexttokens, 4 Threads und 256 Antworttokens. Unter **Optionen** lassen sich diese Startwerte setzen.
+- Diktate werden direkt an den Entwurf angehängt. Wenn Android die Aufnahme bei einer Pause beendet, tippe zum Weiterdiktieren erneut auf das Mikrofon. Antworten werden ohne Markdown-Formatierung vorgelesen.
+- Für eine männliche deutsche Stimme das [Sherpa-Piper-Archiv Thorsten Medium](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2) herunterladen und unter **Optionen → Piper-Stimme importieren** direkt auswählen.
+- **Gedächtnis → Begriffe** zeigt gespeicherte Begriffe. Im Chat funktionieren **Begriff merken**, „Merke dir …“ und „Merke dir den Begriff …“.
+- **Aufgaben** unterstützt Einträge ohne Datum und Erinnerungen mit Datum. Im Chat funktioniert zum Beispiel „Aufgabe hinzufügen: einkaufen“ oder „Erinnere mich morgen um 17 Uhr an den Einkauf“.
+- Unter **Aufgaben & Kalender → ICS-Kalender importieren** eine lokale ICS-Datei auswählen. Der Import aktualisiert den vorherigen Kalenderstand in JARVIS. „Was steht heute im Kalender?“ und „Welcher Tag ist heute?“ funktionieren mit der Gerätezeit auch ohne Modell. Ganztägige und zeitgebundene Termine sowie tägliche, wöchentliche, monatliche und jährliche Serien werden unterstützt. Serien werden für den Zeitraum von einem Jahr vor bis zwei Jahre nach dem Import ausgewertet.
+
 ## JARVIS Test 0.1.2
 
 [ARM64-Test-APK herunterladen](downloads/JARVIS-0.1.2-test-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.2-test.txt)
@@ -101,7 +114,7 @@ Für einen x86_64-Emulator: `./gradlew -PtestX86 :app:assembleDebug :app:connect
 - `speech/`: Sherpa-ONNX, Mikrofonaufnahme im RAM und AudioTrack.
 - `assets/system-v1.txt`: zentraler versionierter Basis-Systemprompt. Nutzereinstellungen werden verschlüsselt gespeichert.
 
-Schema-Version 1 wird transaktional angelegt. Höhere unbekannte Versionen werden nicht destruktiv zurückgesetzt. Vor der Einführung von Schema 2 muss eine nichtdestruktive Migration mit Tests hinzugefügt werden.
+Schema-Version 2 ergänzt beim Öffnen einer vorhandenen Datenbank die Kalender-Tabelle innerhalb einer Transaktion. Höhere unbekannte Versionen werden abgewiesen.
 
 [Modellimport](docs/MODELS.md) · [Berechtigungen und Datenschutz](docs/PRIVACY.md) · [S24-Ultra-Testplan](docs/DEVICE_TEST_PLAN.md) · [Abhängigkeiten/Lizenzen](docs/DEPENDENCIES.md)
 
