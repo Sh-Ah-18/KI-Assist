@@ -20,3 +20,7 @@ Die optionale App-Sperre schützt die Benutzeroberfläche. Sie ist **keine zusä
 Die App sendet weder Benachrichtigungstitel noch Aufgabeninhalt auf den Sperrbildschirm; Sichtbarkeit SECRET und generischer Inhalt. Eigene App-Logausgaben enthalten keine Inhalte. Drittbibliotheken und Fehlerpfade gehören zur Logcat-Geräteabnahme (Testplan); es wurde kein unabhängiges Sicherheitsaudit durchgeführt.
 
 Export ist eine ausdrücklich angeforderte Klartext-JSON-Datei, ohne Datenbankschlüssel oder Modellgewichte. Exporte auf anderen Speicherorten werden nicht von „Alle Inhalte löschen“ erfasst. Kein automatisches Cloud-Backup und keine Übertragung an externe KI-Dienste. Inhaltliches Löschen ist keine Garantie physischer Forensik-Sicherheit auf Flash-Speicher.
+
+## Android-Sprachdienste
+
+Wenn du Androids lokale Spracherkennung verwendest, erhält der installierte On-Device-Erkennungsdienst die Mikrofonaufnahme. Beim Android-Vorlesen erhält die installierte Text-in-Sprache-Engine den vorzulesenden Text. JARVIS verwendet die On-Device-API für die Erkennung und bietet nur als offline und installiert gemeldete TTS-Stimmen an. Herunterladen und Verwalten der Sprachpakete erfolgt außerhalb von JARVIS. Die optionalen Sherpa-Pakete verarbeiten Audio und Text in der App.

@@ -32,6 +32,11 @@ extern "C" JNIEXPORT jlong JNICALL Java_de_jarvis_offline_inference_NativeBridge
         llama_log_set(quiet,nullptr); llama_backend_init();
         std::unique_ptr<Session> s(new Session());
         auto mp=llama_model_default_params(); mp.n_gpu_layers=0; mp.load_mode=LLAMA_LOAD_MODE_MMAP; mp.progress_callback=[](float,void *) { return !cancelled.load(); };
+#if defined(__ANDROID__) && defined(__aarch64__)
+        // Keep quantized weights in the standard CPU buffers on Android ARM64.
+        // This avoids relying on the Android-specific repack kernels.
+        mp.use_extra_bufts = false;
+#endif
         s->model=llama_model_load_from_file(str(e,path).c_str(),mp);
         if(!s->model) throw std::runtime_error("GGUF konnte nicht geladen werden. Modell, freien RAM und Architektur pruefen.");
         auto cp=llama_context_default_params(); cp.n_ctx=context; cp.n_batch=256; cp.n_ubatch=128;
@@ -69,6 +74,7 @@ extern "C" JNIEXPORT void JNICALL Java_de_jarvis_offline_inference_NativeBridge_
         }
         using Sampler=std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)>;
         Sampler sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(llama_vocab_n_tokens(v), 64, 1.12f, 0.10f, 0.0f));
         if(temperature<=0) llama_sampler_chain_add(sampler.get(),llama_sampler_init_greedy());
         else { llama_sampler_chain_add(sampler.get(),llama_sampler_init_top_k(40)); llama_sampler_chain_add(sampler.get(),llama_sampler_init_top_p(0.9f,1)); llama_sampler_chain_add(sampler.get(),llama_sampler_init_temp(temperature)); llama_sampler_chain_add(sampler.get(),llama_sampler_init_dist(LLAMA_DEFAULT_SEED)); }
         jclass cl=e->GetObjectClass(callback); jmethodID method=e->GetMethodID(cl,"onBytes","([B)Z");

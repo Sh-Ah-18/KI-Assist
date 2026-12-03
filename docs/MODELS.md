@@ -20,7 +20,15 @@ Danach **Optionen → GGUF importieren**. Die App kopiert in den privaten Speich
 
 Das GGUF muss ein Chattemplate enthalten. Die App rendert dessen Jinja-Template mit `enable_thinking=false`; kein fest einprogrammiertes Qwen-Chatformat. Keine visuellen Eingaben. Abbruch beim Verlassen der App; Modell wird anschließend entladen.
 
-## Sherpa-ONNX Whisper / Deutsch
+## 8B auf dem Galaxy S24 Ultra
+
+Als größeres Modell kannst du [Qwen3-8B Q4_K_M](https://huggingface.co/Qwen/Qwen3-8B-GGUF) probieren. Verwende die vollständige GGUF-Datei für `Q4_K_M`. Beginne in den Optionen mit **2048 Kontexttokens, 4 Threads, Temperatur 0,7 und 384 Antworttokens**. Schließe speicherintensive Apps und beginne mit einem neuen Chat. Für Original und importierte Kopie zusammen sind rund 10 GB Gerätespeicher einzuplanen. Der RAM-Bedarf liegt darüber, was die Modellgewichte allein belegen, weil Kontext und Laufzeit zusätzliche Speicherbereiche benötigen. Tempo und Stabilität sind auf dem S24 Ultra noch zu messen. Wenn Android die App beendet oder das Modell nicht lädt, teste zuerst Qwen3.5-4B.
+
+## Sprache direkt auf Android
+
+In **Optionen → Offline-Sprache** die gewünschte Sprache einstellen. Für das Mikrofon ist ab Android 12 ein On-Device-Erkennungsdienst mit Offline-Sprachpaket nötig. Je nach Android-Version und Anbieter findest du die Downloads in den Einstellungen zur Spracheingabe. Für die Sprachausgabe gibt es in den Android-Einstellungen unter **Text-in-Sprache** die installierbaren Stimmen. In JARVIS kannst du eine installierte Offline-Stimme auswählen und probehören. Du kannst Mikrofon und Vorlesen im Flugmodus testen.
+
+## Optional: Sherpa-ONNX Whisper
 
 Offizielle Referenzen:
 
@@ -38,9 +46,10 @@ whisper/
 
 Die Originaldateien heißen oft `tiny-encoder.int8.onnx` / `tiny-decoder.int8.onnx`; nur für das ZIP in die oben genannten Namen umbenennen. Die drei Dateien müssen im selben Verzeichnis liegen. Nicht beliebige ONNX-Dateien verschiedener Modelle mischen. ZIP unter Optionen als Whisper-ZIP importieren. Aufnahmetaste starten/stoppen; Text wird erst nach Prüfung ins Eingabefeld übernommen. Kein Wake Word, kein permanentes Mithören. Rohaufnahme bleibt im RAM.
 
-## Sherpa-ONNX VITS/Piper / Deutsch
+## Optional: Sherpa-ONNX VITS/Piper
 
 - https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html
+- Männliche deutsche Stimme: [Thorsten Medium für Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2). Das Archiv entpacken, die enthaltene ONNX-Datei im Importordner in `model.onnx` umbenennen und den Ordner mit `tokens.txt` und `espeak-ng-data` als ZIP packen.
 
 Ein für Sherpa aufbereitetes deutsches VITS/Piper-Paket nehmen. Inhalt des ZIP:
 

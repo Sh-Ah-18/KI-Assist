@@ -5,20 +5,29 @@ android {
     ndkVersion = "28.0.13004108"
     defaultConfig {
         applicationId = "de.jarvis.offline"
+        resValue("string", "app_name", "JARVIS")
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         ndk { abiFilters += if(project.hasProperty("testX86")) "x86_64" else "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared"); cppFlags += "-std=c++17" } }
     }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures { compose = true; buildConfig = true; resValues = true }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
-        release { isMinifyEnabled = false; isDebuggable = false }
+        release {
+            isMinifyEnabled = false
+            isDebuggable = false
+            if (project.hasProperty("sideBySide")) {
+                applicationIdSuffix = ".preview"
+                resValue("string", "app_name", "JARVIS Test")
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
     }
     packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*"); jniLibs.useLegacyPackaging = false }
     testOptions { unitTests.isReturnDefaultValues = true }

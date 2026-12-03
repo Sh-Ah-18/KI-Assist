@@ -159,7 +159,7 @@ private val shape=RoundedCornerShape(20.dp)
             var modes by remember { mutableStateOf(false) }
             Box(Modifier.weight(1f)) {
                 TextButton(onClick={modes=true}) { Text(s.mode); Icon(Icons.Outlined.ExpandMore,null) }
-                DropdownMenu(expanded=modes,onDismissRequest={modes=false}) { listOf("Gespräch","Lernen","Coach","Gewohnheiten").forEach { DropdownMenuItem(text={Text(it)},onClick={vm.mode(it);modes=false}) } }
+                DropdownMenu(expanded=modes,onDismissRequest={modes=false}) { listOf(TERM_MODE,"Gespräch","Lernen","Coach","Gewohnheiten").forEach { DropdownMenuItem(text={Text(it)},onClick={vm.mode(it);modes=false}) } }
             }
             IconButton(onClick=onHistory){Icon(Icons.Outlined.History,"Gesprächsarchiv")}
             IconButton(onClick=vm::newChat,enabled=!s.busy){Icon(Icons.Outlined.Add,"Neues Gespräch")}
@@ -167,15 +167,15 @@ private val shape=RoundedCornerShape(20.dp)
         LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             if(s.messages.isEmpty()) item {
                 Column(verticalArrangement=Arrangement.spacedBy(18.dp)) {
-                    Text("Raum für deine\nGedanken.",fontSize=36.sp,lineHeight=43.sp,fontWeight=FontWeight.Light)
-                    Text("Denken. Lernen. Erinnern.\nPrivat auf deinem Smartphone.",color=muted,fontSize=15.sp,lineHeight=24.sp)
+                    Text("Begriffe verstehen",fontSize=36.sp,lineHeight=43.sp,fontWeight=FontWeight.Light)
+                    Text("Frag nach einem deutschen oder englischen Begriff. JARVIS erklärt ihn in beiden Sprachen und gibt Beispiele.",color=muted,fontSize=15.sp,lineHeight=24.sp)
                     if(s.model.isBlank()) {
                         InfoCard("Dein Modell fehlt noch","Importiere ein GGUF-Instruct-Modell. Erst dann kann JARVIS echte Antworten erzeugen.",Icons.Outlined.Memory)
                         Button(onClick=onModel,shape=RoundedCornerShape(12.dp)){Text("Modell einrichten")}
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        SuggestionChip(onClick={vm.mode("Lernen");vm.draft("Hilf mir, ein Lernziel zu formulieren. Stelle mir zuerst eine Frage.")},label={Text("Lernen",fontSize=12.sp)})
-                        SuggestionChip(onClick={vm.mode("Coach");vm.draft("Prüfe meine Argumentation: ")},label={Text("Reflektieren",fontSize=12.sp)})
+                        SuggestionChip(onClick={vm.mode(TERM_MODE);vm.draft("Accountability")},label={Text("Accountability",fontSize=12.sp)})
+                        SuggestionChip(onClick={vm.mode(TERM_MODE);vm.draft("Verhältnismäßigkeit")},label={Text("Verhältnismäßigkeit",fontSize=12.sp)})
                     }
                     val tasks=s.tasks.filter { !it.done }.take(2)
                     if(tasks.isNotEmpty()) { Text("ALS NÄCHSTES",fontSize=10.sp,letterSpacing=2.sp,color=muted); tasks.forEach { Text("${it.local.replace('T',' ')} · ${it.title}",fontSize=13.sp) } }
@@ -203,7 +203,7 @@ private val shape=RoundedCornerShape(20.dp)
             if(s.sources.isNotEmpty()) item { Column(verticalArrangement=Arrangement.spacedBy(6.dp)) { Text("ABGERUFENE QUELLEN",fontSize=10.sp,color=blue,letterSpacing=1.sp);s.sources.forEach { Text(it.citation,color=muted,fontSize=11.sp) } } }
         }
         Row(Modifier.padding(horizontal=14.dp,vertical=10.dp).fillMaxWidth(),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value=s.draft,onValueChange=vm::draft,modifier=Modifier.weight(1f),placeholder={Text("Was beschäftigt dich?",fontSize=13.sp)},shape=RoundedCornerShape(22.dp),maxLines=5,enabled=!s.busy)
+            OutlinedTextField(value=s.draft,onValueChange=vm::draft,modifier=Modifier.weight(1f),placeholder={Text(if(s.mode==TERM_MODE) "Begriff eingeben" else "Nachricht schreiben",fontSize=13.sp)},shape=RoundedCornerShape(22.dp),maxLines=5,enabled=!s.busy)
             FilledTonalIconButton(onClick=onMic,enabled=!s.busy||s.recording,modifier=Modifier.size(45.dp)) { Icon(if(s.recording) Icons.Outlined.Stop else Icons.Outlined.Mic,"Sprache aufnehmen / Aufnahme beenden") }
             FilledIconButton(onClick=vm::send,enabled=!s.busy&&s.draft.isNotBlank(),modifier=Modifier.size(45.dp)){Icon(Icons.Outlined.ArrowUpward,"Senden")}
         }
@@ -275,7 +275,7 @@ private val shape=RoundedCornerShape(20.dp)
     var tokens by remember(s.maxTokens) { mutableStateOf(s.maxTokens.toString()) }
     var prompt by remember(s.system) { mutableStateOf(s.system) }
     Page("Einstellungen","Keine Internetberechtigung. Keine Konten. Keine Cloud. Private Inhalte werden mit SQLCipher und einem Keystore-geschützten Schlüssel gespeichert.") {
-        InfoCard(if(s.model.isBlank()) "Noch kein GGUF importiert" else "GGUF im privaten Speicher",if(s.model.isBlank()) "Empfohlen: Qwen3.5-4B Instruct Q4_K_M. Modell separat auf das Gerät übertragen." else "Das Modell wird beim Senden geladen. CPU-Inferenz, 4096 Tokens als Ausgangspunkt.",Icons.Outlined.Memory)
+        InfoCard(if(s.model.isBlank()) "Noch kein GGUF importiert" else s.modelName.ifBlank { "GGUF im privaten Speicher" },if(s.model.isBlank()) "Zum Einstieg: Qwen3.5-4B Q4_K_M. Für 8B: Qwen3-8B Q4_K_M mit 2048 Kontexttokens ausprobieren." else "Das Modell wird beim Senden geladen. Bei Speicherproblemen mit 2048 Kontexttokens und 4 Threads beginnen.",Icons.Outlined.Memory)
         Row { Button(onClick=onModel,enabled=!s.busy){Text("GGUF importieren")};TextButton(onClick=vm::releaseModel,enabled=!s.busy){Text("RAM freigeben")} }
         TextButton(onClick=onHelp){Text("Modell- und Sprachanleitung")}
         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -290,9 +290,30 @@ private val shape=RoundedCornerShape(20.dp)
         Button(onClick={val c=context.toIntOrNull();val t=threads.toIntOrNull();val f=temp.replace(',','.').toFloatOrNull();val n=tokens.toIntOrNull();if(c!=null&&t!=null&&f!=null&&n!=null) vm.saveSettings(c,t,f,n,prompt) else vm.notice("Bitte gültige Zahlen eintragen")},enabled=!s.busy){Text("Einstellungen speichern")}
         HorizontalDivider(color=panel)
         Text("Offline-Sprache",fontSize=19.sp,fontWeight=FontWeight.Medium)
-        Text("Sherpa-ONNX ist eingebaut. Sprachmodelle müssen separat als ZIP importiert werden. Die Mikrofontaste sendet erkannten Text erst nach deiner Prüfung.",fontSize=12.sp,color=muted,lineHeight=20.sp)
-        OutlinedButton(onClick={onSpeech("asr")},enabled=!s.busy){Text("Whisper-ZIP importieren (Deutsch)")}
-        OutlinedButton(onClick={onSpeech("tts")},enabled=!s.busy){Text("VITS/Piper-ZIP importieren")}
+        Text("Das Mikrofon nutzt standardmäßig Androids lokale Spracherkennung. Erkannten Text prüfst du vor dem Senden.",fontSize=12.sp,color=muted)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected=s.speechLanguage=="de-DE",onClick={vm.speechLanguage("de-DE")},label={Text("Deutsch")},enabled=!s.busy)
+            FilterChip(selected=s.speechLanguage=="en-US",onClick={vm.speechLanguage("en-US")},label={Text("Englisch")},enabled=!s.busy)
+        }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("KI-Antworten automatisch vorlesen",Modifier.weight(1f),fontSize=13.sp)
+            Switch(checked=s.autoSpeak,onCheckedChange=vm::autoSpeak,enabled=!s.busy)
+        }
+        val voiceLabel = if (s.usePiper) "Importierte Piper-Stimme" else s.systemVoice.ifBlank { "Android-Stimme · tief" }
+        Text("Aktive Stimme · $voiceLabel",fontSize=13.sp)
+        OutlinedButton(onClick=vm::findVoices,enabled=!s.busy){Text("Installierte Offline-Stimmen anzeigen")}
+        if (s.usePiper || s.systemVoice.isNotBlank()) {
+            TextButton(onClick={vm.systemVoice("")},enabled=!s.busy){Text("Tiefe Android-Stimme verwenden")}
+        }
+        s.availableVoices.forEach { voice ->
+            TextButton(onClick={vm.systemVoice(voice)},enabled=!s.busy){Text(voice)}
+        }
+        TextButton(onClick={vm.speak(if(s.speechLanguage=="en-US") "Hello, I am Jarvis. How can I help?" else "Hallo, ich bin Jarvis. Wie kann ich helfen?")},enabled=!s.busy){Text("Stimme testen")}
+        if (s.useWhisper) {
+            TextButton(onClick=vm::useAndroidRecognition,enabled=!s.busy){Text("Android-Erkennung statt Whisper verwenden")}
+        }
+        OutlinedButton(onClick={onSpeech("asr")},enabled=!s.busy){Text("Optionales Whisper-ZIP importieren")}
+        OutlinedButton(onClick={onSpeech("tts")},enabled=!s.busy){Text("Optionale Piper-Stimme importieren")}
         HorizontalDivider(color=panel)
         val activity=LocalActivity.current as? MainActivity
         var appLock by remember { mutableStateOf(activity?.lockEnabled()==true) }
@@ -350,15 +371,15 @@ private val shape=RoundedCornerShape(20.dp)
     }},confirmButton={TextButton(onClick={onSave(q,a)},enabled=q.isNotBlank()&&a.isNotBlank()){Text("Speichern")}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
 }
 private const val HELP="""1 · GGUF-Modell
-Lade auf einem Entwicklungsrechner ein vertrauenswürdiges Qwen3.5-4B-Instruct-GGUF in Q4_K_M herunter. Prüfe den SHA-256-Wert des Anbieters. Es muss ein vollständiges Textmodell mit Chattemplate sein, kein mmproj und keine einzelne Datei eines Split-Modells.
+Lade ein Qwen3.5-4B-GGUF in Q4_K_M herunter. Für 8B teste Qwen3-8B Q4_K_M mit 2048 Kontexttokens und 4 Threads. Prüfe den SHA-256-Wert des Anbieters. Es muss ein vollständiges Textmodell mit Chattemplate sein, kein mmproj und keine einzelne Datei eines Split-Modells.
 Übertrage die Datei per USB auf dein Smartphone. Wähle „GGUF importieren“. Für das Modell und die Kopie im privaten App-Speicher wird ausreichend freier Speicher benötigt. Die App lädt nichts herunter.
 Starte mit 4096 Kontexttokens, 6 Threads und 512 Antworttokens. Bei Speichermangel Kontext oder Modellgröße reduzieren. Längere Chats können den Kontext füllen; starte dann ein neues Gespräch. Das Archiv bleibt erhalten. Nur die letzten 24 Nachrichten werden übergeben. Die Berechnung endet beim Verlassen der App.
 
 2 · Spracheingabe
-Sherpa-ONNX 1.12.20 unterstützt lokale Whisper-Modelle. Bereite ein multilingual-whisper-tiny/base-Paket nach der Sherpa-Dokumentation vor. ZIP-Inhalt in einem Ordner: encoder.int8.onnx, decoder.int8.onnx, tokens.txt. Falls die Originalnamen Modellpräfixe enthalten, benenne die beiden ONNX-Dateien entsprechend um. Englische .en-Modelle sind nicht für Deutsch geeignet. ZIP importieren, Mikrofon erlauben, Aufnahme starten und erneut tippen zum Beenden (maximal 45 Sekunden). Den erkannten Text vor dem Senden prüfen.
+Tippe im Chat auf das Mikrofon und erlaube den Zugriff. Android benötigt eine lokale Spracherkennung mit heruntergeladener Sprache. Alternativ unterstützt Sherpa-ONNX 1.12.20 lokale Whisper-Modelle. Bereite ein multilingual-whisper-tiny/base-Paket nach der Sherpa-Dokumentation vor. ZIP-Inhalt in einem Ordner: encoder.int8.onnx, decoder.int8.onnx, tokens.txt. Falls die Originalnamen Modellpräfixe enthalten, benenne die beiden ONNX-Dateien entsprechend um. Englische .en-Modelle sind nicht für Deutsch geeignet. ZIP importieren, Mikrofon erlauben, Aufnahme starten und erneut tippen zum Beenden (maximal 45 Sekunden). Den erkannten Text vor dem Senden prüfen.
 
 3 · Sprachausgabe
-Importiere ein deutsches, für Sherpa-ONNX aufbereitetes VITS/Piper-Paket als ZIP. Im selben Ordner: model.onnx, tokens.txt und espeak-ng-data/. Ein beliebiges Piper-ONNX allein reicht nicht. Beachte die eigene Lizenz des Stimm-Modells. Vorlesen startet über das Lautsprechersymbol, Stopp beendet es.
+Die App liest Antworten mit einer lokalen Android-Stimme automatisch vor. Unter Optionen kannst du die Stimme auswählen, testen und automatisches Vorlesen ausschalten. Optional kannst du ein für Sherpa-ONNX aufbereitetes VITS/Piper-Paket als ZIP importieren. Im selben Ordner: model.onnx, tokens.txt und espeak-ng-data/. Ein beliebiges Piper-ONNX allein reicht nicht. Beachte die eigene Lizenz des Stimm-Modells. Vorlesen startet über das Lautsprechersymbol, Stopp beendet es.
 
 4 · Aufgaben und Quellen
 Erlaube Benachrichtigungen und gegebenenfalls exakte Alarme. Samsung kann bei Energiesparregeln Ausführungen verzögern. Nach erzwungenem Stopp die App erneut öffnen. Aufgaben ohne exakte Berechtigung nutzen einen ungenauen Alarm und WorkManager als Fallback.
