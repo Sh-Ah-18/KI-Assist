@@ -19,13 +19,15 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
-        debug {
+        release {
+            isMinifyEnabled = false
+            isDebuggable = false
             if (project.hasProperty("sideBySide")) {
                 applicationIdSuffix = ".preview"
                 resValue("string", "app_name", "JARVIS Test")
+                signingConfig = signingConfigs.getByName("debug")
             }
         }
-        release { isMinifyEnabled = false; isDebuggable = false }
     }
     packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*"); jniLibs.useLegacyPackaging = false }
     testOptions { unitTests.isReturnDefaultValues = true }

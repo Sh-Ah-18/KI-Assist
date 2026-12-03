@@ -74,7 +74,7 @@ extern "C" JNIEXPORT void JNICALL Java_de_jarvis_offline_inference_NativeBridge_
         }
         using Sampler=std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)>;
         Sampler sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
-        llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(64, 1.12f, 0.10f, 0.0f));
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(llama_vocab_n_tokens(v), 64, 1.12f, 0.10f, 0.0f));
         if(temperature<=0) llama_sampler_chain_add(sampler.get(),llama_sampler_init_greedy());
         else { llama_sampler_chain_add(sampler.get(),llama_sampler_init_top_k(40)); llama_sampler_chain_add(sampler.get(),llama_sampler_init_top_p(0.9f,1)); llama_sampler_chain_add(sampler.get(),llama_sampler_init_temp(temperature)); llama_sampler_chain_add(sampler.get(),llama_sampler_init_dist(LLAMA_DEFAULT_SEED)); }
         jclass cl=e->GetObjectClass(callback); jmethodID method=e->GetMethodID(cl,"onBytes","([B)Z");
