@@ -12,7 +12,9 @@ static std::atomic<bool> cancelled{false};
 struct Session {
     llama_model *model = nullptr;
     llama_context *ctx = nullptr;
-    ~Session() { if (ctx) llama_free(ctx); if (model) llama_model_free(model); }
+    common_chat_templates_ptr templates;
+    std::vector<llama_token> cached;
+    ~Session() { templates.reset(); if (ctx) llama_free(ctx); if (model) llama_model_free(model); }
 };
 static void quiet(enum ggml_log_level, const char *, void *) {}
 static std::string str(JNIEnv *e, jstring s) {
@@ -45,6 +47,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_de_jarvis_offline_inference_NativeBridge
         s->ctx=llama_init_from_model(s->model,cp);
         if(!s->ctx) throw std::runtime_error("Kontext konnte nicht angelegt werden. Kontextlaenge reduzieren.");
         if(!llama_model_chat_template(s->model,nullptr)) throw std::runtime_error("GGUF besitzt kein Chattemplate. Bitte ein Instruct-Modell verwenden.");
+        s->templates=common_chat_templates_init(s->model,"");
         return reinterpret_cast<jlong>(s.release());
     } catch(const std::exception &x) { error(e,x.what()); return 0; }
 }
@@ -61,17 +64,32 @@ extern "C" JNIEXPORT void JNICALL Java_de_jarvis_offline_inference_NativeBridge_
             common_chat_msg m; m.role=str(e,r); m.content=str(e,t); input.messages.push_back(m);
             e->DeleteLocalRef(r); e->DeleteLocalRef(t);
         }
-        auto tmpls=common_chat_templates_init(s->model,"");
-        std::string prompt=common_chat_templates_apply(tmpls.get(),input).prompt.str();
+        std::string prompt=common_chat_templates_apply(s->templates.get(),input).prompt.str();
         auto *v=llama_model_get_vocab(s->model);
         int n=-llama_tokenize(v,prompt.data(),prompt.size(),nullptr,0,true,true);
         if(n<=0 || n+limit>(int)llama_n_ctx(s->ctx)) throw std::runtime_error("Kontext ist voll. Neue Unterhaltung starten oder Kontextlaenge erhoehen.");
         std::vector<llama_token> tokens(n); llama_tokenize(v,prompt.data(),prompt.size(),tokens.data(),n,true,true);
-        llama_memory_clear(llama_get_memory(s->ctx),true);
-        for(int i=0;i<n && !cancelled;i+=256) {
-            auto batch=llama_batch_get_one(tokens.data()+i,std::min(256,n-i));
-            if(llama_decode(s->ctx,batch)!=0 && !cancelled) throw std::runtime_error("Inferenz fehlgeschlagen. Freien Speicher pruefen.");
+        auto memory=llama_get_memory(s->ctx);
+        // Always evaluate at least the last prompt token to obtain fresh logits.
+        const auto reusable=std::mismatch(tokens.begin(),tokens.end()-1,s->cached.begin(),s->cached.end());
+        int prefix=static_cast<int>(reusable.first-tokens.begin());
+        if (prefix==0 || (prefix<int(s->cached.size()) && !llama_memory_seq_rm(memory,0,prefix,-1))) {
+            // Recurrent/hybrid contexts can reject a partial rollback.
+            llama_memory_clear(memory,true);
+            prefix=0;
         }
+        s->cached.resize(prefix);
+        for(int i=prefix;i<n && !cancelled;i+=256) {
+            const int count=std::min(256,n-i);
+            auto batch=llama_batch_get_one(tokens.data()+i,count);
+            if(llama_decode(s->ctx,batch)!=0) {
+                s->cached.clear();
+                if(cancelled) return;
+                throw std::runtime_error("Inferenz fehlgeschlagen. Freien Speicher pruefen.");
+            }
+            s->cached.insert(s->cached.end(),tokens.begin()+i,tokens.begin()+i+count);
+        }
+        if(cancelled) return;
         using Sampler=std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)>;
         Sampler sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
         llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(llama_vocab_n_tokens(v), 64, 1.12f, 0.10f, 0.0f));
@@ -89,8 +107,13 @@ extern "C" JNIEXPORT void JNICALL Java_de_jarvis_offline_inference_NativeBridge_
                 bool keep=e->CallBooleanMethod(callback,method,bytes); e->DeleteLocalRef(bytes);
                 if(e->ExceptionCheck() || !keep) break;
             }
-            if(llama_decode(s->ctx,llama_batch_get_one(&token,1))!=0 && !cancelled) throw std::runtime_error("Tokenberechnung fehlgeschlagen");
+            if(cancelled) break;
+            if(llama_decode(s->ctx,llama_batch_get_one(&token,1))!=0) {
+                s->cached.clear();
+                if(cancelled) return;
+                throw std::runtime_error("Tokenberechnung fehlgeschlagen");
+            }
+            s->cached.push_back(token);
         }
-        llama_memory_clear(llama_get_memory(s->ctx),true);
-    } catch(const std::exception &x) { error(e,x.what()); }
+    } catch(const std::exception &x) { if(s) s->cached.clear(); error(e,x.what()); }
 }

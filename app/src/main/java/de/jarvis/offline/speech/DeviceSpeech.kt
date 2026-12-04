@@ -98,42 +98,45 @@ internal class DeviceSpeech(private val context: Context) {
         offlineVoices(tts, language).map { it.name }.sorted()
     }
 
-    suspend fun speak(text: String, language: String, voice: String, active: () -> Boolean) = withTts { tts ->
-        if (!active()) return@withTts
-        val voices = offlineVoices(tts, language)
-        val selected = if (voice.isBlank()) {
-            voices.maxWithOrNull(compareBy<Voice> { it.quality }
-                .thenBy { it.name == tts.defaultVoice?.name }.thenBy { it.name })
-        } else voices.firstOrNull { it.name == voice }
-        check(selected != null && tts.setVoice(selected) == TextToSpeech.SUCCESS) {
-            "Offline-Stimme fehlt. Lade eine Stimme in den Android-Text-in-Sprache-Einstellungen oder wähle unter Optionen eine verfügbare Stimme."
-        }
-        tts.setPitch(if (voice.isBlank()) 0.85f else 1f)
-        tts.setSpeechRate(0.94f)
-        val finished = CompletableDeferred<Boolean>()
-        val chunks = splitForPlayback(text.take(8000), TextToSpeech.getMaxSpeechInputLength())
-        check(chunks.isNotEmpty()) { "Kein Text zum Vorlesen vorhanden." }
-        val lastId = chunks.lastIndex.toString()
-        try {
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) {
-                    if (utteranceId == lastId) finished.complete(true)
-                }
-                @Deprecated("Needed for older speech engines")
-                override fun onError(utteranceId: String?) { finished.complete(false) }
-                override fun onError(utteranceId: String?, errorCode: Int) { finished.complete(false) }
-            })
-            chunks.forEachIndexed { index, chunk ->
-                check(tts.speak(chunk, TextToSpeech.QUEUE_ADD, null, index.toString()) == TextToSpeech.SUCCESS) {
-                    "Android-Sprachausgabe konnte nicht gestartet werden."
-                }
+    suspend fun speak(parts: kotlinx.coroutines.channels.ReceiveChannel<String>, language: String, voice: String, played: () -> Unit) =
+        withTts { tts ->
+            val voices = offlineVoices(tts, language)
+            val selected = if(voice.isBlank()) {
+                voices.maxWithOrNull(compareBy<Voice> { it.quality }
+                    .thenBy { it.name == tts.defaultVoice?.name }.thenBy { it.name })
+            } else voices.firstOrNull { it.name == voice }
+            check(selected != null && tts.setVoice(selected) == TextToSpeech.SUCCESS) {
+                "Offline-Stimme fehlt. Wähle unter Optionen eine installierte Stimme."
             }
-            check(withTimeoutOrNull(600_000) { finished.await() } == true) { "Android-Sprachausgabe unterbrochen." }
-        } finally {
-            tts.stop()
+            tts.setPitch(if(voice.isBlank()) 0.85f else 1f)
+            tts.setSpeechRate(0.94f)
+            var utterance=0
+            try {
+                for(part in parts) {
+                    val chunks=splitForPlayback(part,TextToSpeech.getMaxSpeechInputLength())
+                    val finished=CompletableDeferred<Boolean>()
+                    val lastId=(utterance+chunks.size-1).toString()
+                    tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) = Unit
+                        override fun onDone(utteranceId: String?) {
+                            if(utteranceId==lastId) finished.complete(true)
+                        }
+                        @Deprecated("Needed for older speech engines")
+                        override fun onError(utteranceId: String?) { finished.complete(false) }
+                        override fun onError(utteranceId: String?, errorCode: Int) { finished.complete(false) }
+                    })
+                    for(chunk in chunks) {
+                        check(tts.speak(chunk,TextToSpeech.QUEUE_ADD,null,(utterance++).toString())==TextToSpeech.SUCCESS) {
+                            "Android-Sprachausgabe konnte nicht gestartet werden."
+                        }
+                    }
+                    if(chunks.isNotEmpty()) check(withTimeoutOrNull(120_000L) { finished.await() }==true) {
+                        "Android-Sprachausgabe unterbrochen."
+                    }
+                    played()
+                }
+            } finally { tts.stop() }
         }
-    }
 
     private fun offlineVoices(tts: TextToSpeech, language: String): List<Voice> {
         val locale = Locale.forLanguageTag(language)
