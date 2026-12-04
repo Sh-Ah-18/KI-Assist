@@ -4,6 +4,21 @@ Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp
 
 Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
+## JARVIS Test 0.1.5
+
+[ARM64-Test-APK herunterladen](downloads/JARVIS-0.1.5-test-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.5-test.txt)
+
+Über **JARVIS Test 0.1.4** installieren. Die Test-App verwendet dieselbe Paket-ID und Signatur.
+
+- Piper verwendet die native Erzeugung ohne Kotlin-Callback und spielt PCM16 ab. Bereits importierte Stimmen lassen sich unter **Optionen → Importierte Piper-Stimme verwenden** wieder auswählen. Bei einem Fehler zeigt der Chat den Grund an, soweit der Audioprozess ihn melden kann, und versucht die Android-Stimme für diese Antwort.
+- Automatisches Vorlesen gibt abgeschlossene Sätze oder Abschnitte aus, während die Antwort noch entsteht. Tabellen und Codeblöcke verbleiben im Chat. Das LLM bleibt beim Vorlesen geladen.
+- **Optionen** zeigt nach einer Antwort die Zeit bis zum ersten Text. Bei einem Modellstart wird auch die Zeit bis zum Ende des Ladepfads angezeigt. Die Engine verwendet bereits berechnete gemeinsame Prompt-Abschnitte wieder, wenn der Modellkontext dies zulässt. Der Schnellmodus hält den beigefügten Datenkontext kürzer.
+- Bei aktivem **Automatisch aus dem Chat speichern** kann das Modell relevante Inhalte aus dem Gespräch markieren. Persönliche Angaben und Aufgaben brauchen dafür eine passende Aussage aus der Nutzernachricht. Erläuterte Begriffe und Lernkarten können auch aus der Antwort entstehen. Eine Uhrzeit für eine Erinnerung wird aus dem zitierten Text übernommen.
+- Unter **Lernen → Begriffe testen** werden bis zu zehn vorhandene Karten abgefragt. Gib deine Antwort ein, vergleiche sie mit der gespeicherten Lösung und bewerte die Wiederholung. Aus vorhandenen, eindeutig beschrifteten Begriffseinträgen ergänzt das Update einmalig fehlende Karten.
+- Der Chat stellt Überschriften, Hervorhebungen, Listen, Codeblöcke und Markdown-Tabellen formatiert dar. Breite Tabellen lassen sich horizontal scrollen.
+
+Geprüft sind der ARM64-Build, die Update-Signatur, 44 JVM-Tests und Android Lint. Der callbackfreie Sherpa-Aufruf hat mit Thorsten Medium im Linux-JNI-Test für zwei Sätze Audiodaten mit 22.050 Hz erzeugt. Tempo, Wiedergabe und UI auf dem S24 Ultra stehen noch zur Geräteprüfung aus.
+
 ## JARVIS Test 0.1.4
 
 [ARM64-Test-APK herunterladen](downloads/JARVIS-0.1.4-test-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.4-test.txt)

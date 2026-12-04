@@ -199,7 +199,10 @@ private val shape=RoundedCornerShape(20.dp)
                     Text(if(m.role=="user") "DU" else "JARVIS",fontSize=9.sp,color=blue,letterSpacing=2.sp,modifier=Modifier.padding(bottom=7.dp))
                     Surface(color=if(m.role=="user") Color(0xFF1C3048) else panel,shape=shape) {
                         Column(Modifier.padding(16.dp)) {
-                            androidx.compose.foundation.text.selection.SelectionContainer { Text(m.text,fontSize=15.sp,lineHeight=24.sp) }
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                if(m.role=="assistant") FormattedReply(m.text)
+                                else Text(m.text,fontSize=15.sp,lineHeight=24.sp)
+                            }
                             Row {
                                 if (s.mode==TERM_MODE && m.role=="assistant") {
                                     TextButton(onClick={onMemory(m)},enabled=!s.busy){Text("Begriff merken",fontSize=12.sp)}
@@ -216,7 +219,8 @@ private val shape=RoundedCornerShape(20.dp)
                     }
                 }
             }
-            if(s.streamed.isNotEmpty()) item { Surface(color=panel,shape=shape) { Text(s.streamed,Modifier.padding(16.dp),lineHeight=24.sp) } }
+            if(s.streamed.isNotEmpty()) item { Surface(color=panel,shape=shape) { Box(Modifier.padding(16.dp)) { FormattedReply(s.streamed) } } }
+            if(s.audioStatus.isNotEmpty()) item { Text(s.audioStatus,color=MaterialTheme.colorScheme.error,fontSize=12.sp) }
             if(s.sources.isNotEmpty()) item { Column(verticalArrangement=Arrangement.spacedBy(6.dp)) { Text("ABGERUFENE QUELLEN",fontSize=10.sp,color=blue,letterSpacing=1.sp);s.sources.forEach { Text(it.citation,color=muted,fontSize=11.sp) } } }
         }
         Row(Modifier.padding(horizontal=14.dp,vertical=10.dp).fillMaxWidth(),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -290,18 +294,61 @@ private val shape=RoundedCornerShape(20.dp)
     Page("Lernen","Active Recall und Wiederholungen. Die Bewertung deiner Lernkarten ist eine Selbstbewertung, kein objektiver Leistungsnachweis.") {
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) { Button(onClick=onChat){Text("Lernassistent")};OutlinedButton(onClick=onAdd,enabled=!s.busy){Text("Neue Karte")} }
         val due=s.cards.count { it.due<=System.currentTimeMillis() }
+        var quiz by remember { mutableStateOf<List<Card>?>(null) }
+        OutlinedButton(onClick={
+            val dueCards=s.cards.filter { it.due<=System.currentTimeMillis() }
+            quiz=(dueCards.ifEmpty { s.cards }).shuffled().take(10)
+        },enabled=s.cards.isNotEmpty()&&!s.busy) { Text("Begriffe testen") }
+        quiz?.let { cards -> LearningQuiz(cards,vm,s.busy,onClose={quiz=null}) }
         InfoCard("$due Karten fällig · ${s.cards.size} insgesamt","Wiederholung nach 1, 3, 7, 14 und 30 Tagen. Bei einer Wissenslücke beginnt die Karte erneut.",Icons.Outlined.School)
         s.cards.forEach { card -> var reveal by remember(card.id,card.due) { mutableStateOf(false) }
             Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text(card.question,fontWeight=FontWeight.Medium)
                 Text(if(card.due<=System.currentTimeMillis()) "Jetzt fällig" else "Nächste Wiederholung: ${Instant.ofEpochMilli(card.due).atZone(ZoneId.systemDefault()).toLocalDate()}",color=blue,fontSize=11.sp)
-                if(reveal) { Text(card.answer,color=muted);Row { TextButton(onClick={vm.review(card,false)},enabled=!s.busy){Text("Noch unsicher")};TextButton(onClick={vm.review(card,true)},enabled=!s.busy){Text("Gewusst")} } }
+                if(reveal) { FormattedReply(card.answer);Row { TextButton(onClick={vm.review(card,false)},enabled=!s.busy){Text("Noch unsicher")};TextButton(onClick={vm.review(card,true)},enabled=!s.busy){Text("Gewusst")} } }
                 else TextButton(onClick={reveal=true}){Text("Antwort zeigen")}
                 TextButton(onClick={vm.deleteCard(card.id)},enabled=!s.busy){Text("Karte löschen",fontSize=11.sp)}
             } }
         }
     }
 }
+@Composable private fun LearningQuiz(cards: List<Card>,vm: JarvisViewModel,busy: Boolean,onClose: ()->Unit) {
+    var index by remember(cards) { mutableIntStateOf(0) }
+    var known by remember(cards) { mutableIntStateOf(0) }
+    var answer by remember(cards,index) { mutableStateOf("") }
+    var revealed by remember(cards,index) { mutableStateOf(false) }
+    val card=cards.getOrNull(index)
+    AlertDialog(
+        onDismissRequest=onClose,
+        title={Text(if(card==null) "Test abgeschlossen" else "Frage ${index+1} von ${cards.size}")},
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                if(card==null) Text("$known von ${cards.size} gewusst")
+                else {
+                    Text(card.question,fontWeight=FontWeight.SemiBold)
+                    OutlinedTextField(answer,{answer=it},label={Text("Deine Antwort")},minLines=2,enabled=!revealed)
+                    if(revealed) {
+                        Text("Gespeicherte Antwort",fontWeight=FontWeight.SemiBold)
+                        FormattedReply(card.answer)
+                        Text("Vergleiche deine Antwort und bewerte dich selbst.",fontSize=12.sp,color=muted)
+                    }
+                }
+            }
+        },
+        confirmButton={
+            when {
+                card==null -> TextButton(onClick=onClose){Text("Fertig")}
+                !revealed -> TextButton(onClick={revealed=true}){Text("Antwort vergleichen")}
+                else -> TextButton(enabled=!busy,onClick={known++;index++;vm.review(card,true)}){Text("Gewusst")}
+            }
+        },
+        dismissButton={
+            if(card!=null && revealed) TextButton(enabled=!busy,onClick={index++;vm.review(card,false)}) { Text("Noch üben") }
+            else if(card!=null) TextButton(onClick=onClose){Text("Beenden")}
+        }
+    )
+}
+
 @Composable private fun SettingsScreen(s: UiState,vm: JarvisViewModel,onModel: ()->Unit,onSpeech: (String)->Unit,onExport: ()->Unit,onDelete: ()->Unit,onHelp: ()->Unit,onLicenses: ()->Unit) {
     var context by remember(s.context) { mutableStateOf(s.context.toString()) }
     var threads by remember(s.threads) { mutableStateOf(s.threads.toString()) }
@@ -312,6 +359,7 @@ private val shape=RoundedCornerShape(20.dp)
         InfoCard(if(s.model.isBlank()) "Noch kein GGUF importiert" else s.modelName.ifBlank { "GGUF im privaten Speicher" },if(s.model.isBlank()) "Für kurze Wartezeiten: Qwen3-1.7B Q4_K_M, 2048 Kontexttokens und 4 Threads." else "Das Modell wird beim Senden geladen. Bei Speicherproblemen mit 2048 Kontexttokens und 4 Threads beginnen.",Icons.Outlined.Memory)
         Row { Button(onClick=onModel,enabled=!s.busy){Text("GGUF importieren")};TextButton(onClick=vm::releaseModel,enabled=!s.busy){Text("RAM freigeben")} }
         TextButton(onClick=onHelp){Text("Modell- und Sprachanleitung")}
+        if(s.lastFirstText.isNotEmpty()) Text("Letzte Antwort · ${s.lastFirstText}",fontSize=12.sp,color=muted)
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Schnelle Antworten",fontSize=14.sp)
@@ -332,6 +380,7 @@ private val shape=RoundedCornerShape(20.dp)
         Button(onClick={val c=context.toIntOrNull();val t=threads.toIntOrNull();val f=temp.replace(',','.').toFloatOrNull();val n=tokens.toIntOrNull();if(c!=null&&t!=null&&f!=null&&n!=null) vm.saveSettings(c,t,f,n,prompt) else vm.notice("Bitte gültige Zahlen eintragen")},enabled=!s.busy){Text("Einstellungen speichern")}
         HorizontalDivider(color=panel)
         Text("Offline-Sprache",fontSize=19.sp,fontWeight=FontWeight.Medium)
+        if(s.audioStatus.isNotEmpty()) Text(s.audioStatus,fontSize=12.sp,color=MaterialTheme.colorScheme.error)
         Text("Diktate landen direkt im Eingabefeld. Tippe erneut auf das Mikrofon, um weiterzudiktieren.",fontSize=12.sp,color=muted)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             FilterChip(selected=s.speechLanguage=="de-DE",onClick={vm.speechLanguage("de-DE")},label={Text("Deutsch")},enabled=!s.busy)

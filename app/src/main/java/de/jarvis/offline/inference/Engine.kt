@@ -21,16 +21,18 @@ class Engine {
     @Volatile var stopped = false
     fun cancel() { stopped = true; NativeBridge.cancel() }
     suspend fun unload() = mutex.withLock { if(handle!=0L) NativeBridge.unload(handle); handle=0L; config="" }
-    suspend fun generate(path: String, context: Int, threads: Int, temperature: Float, maxTokens: Int, system: String, messages: List<Message>, historyLimit: Int = 24, onText: (String)->Unit) = mutex.withLock {
+    suspend fun generate(path: String, context: Int, threads: Int, temperature: Float, maxTokens: Int, system: String, messages: List<Message>, historyLimit: Int = 24, onPreparing: (Boolean) -> Unit = {}, onPrompt: () -> Unit = {}, onText: (String)->Unit) = mutex.withLock {
         check(!stopped) { "Abgebrochen" }
         NativeBridge.resetCancel()
         val key="$path/$context/$threads"
+        onPreparing(config!=key)
         if(config!=key) {
             if(handle!=0L) NativeBridge.unload(handle)
             handle=0L; config=""
             handle=NativeBridge.load(path,context,threads); check(handle!=0L); config=key
         }
         if(stopped) return@withLock ""
+        onPrompt()
         val recent = mutableListOf<Message>()
         for (message in messages.takeLast(historyLimit).dropWhile { it.role!="user" }) {
             if (message.role == "assistant" && isDegenerateResponse(message.text)) continue

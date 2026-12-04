@@ -19,6 +19,9 @@ private val datedTime = Regex(
     "(?i)\\b(?:heute|morgen|übermorgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|\\d{4}-\\d{2}-\\d{2}) " +
     "um \\d{1,2}(?::\\d{2})?(?: uhr)?(?=\\s|[,:]|$)"
 )
+internal fun statedReminder(quote: String,title: String,now: ZonedDateTime): ReminderAction? =
+    datedTime.find(quote)?.let { germanReminder("Erinnere mich ${it.value} daran, $title",now) }
+
 private val endsWithAction = Regex("(?i)\\b[\\p{L}]+(?:en|ern|eln)\\s*$")
 private val taskEnglish = Regex("(?i)^(?:i need to|i have to)\\s+")
 

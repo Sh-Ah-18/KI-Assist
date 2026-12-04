@@ -42,38 +42,51 @@ class Speech {
             } finally { recording.set(false); audio.release() }
         } finally { recognizer.release() }
     }
-    fun speak(text: String, root: String) {
-        val base=File(root); require(base.isDirectory) { "Zuerst ein lokales VITS/Piper-Sprachpaket importieren" }
-        val model=base.walkTopDown().first { it.name=="model.onnx" }; val dir=model.parentFile!!
-        require(File(dir,"tokens.txt").isFile && File(dir,"espeak-ng-data").isDirectory) { "Sprachpaket unvollständig" }
-        val tts=OfflineTts(config=OfflineTtsConfig(model=OfflineTtsModelConfig(vits=OfflineTtsVitsModelConfig(model=model.path,tokens=File(dir,"tokens.txt").path,dataDir=File(dir,"espeak-ng-data").path),numThreads=3)))
-        if(!speaking.get()) { tts.release(); return }
+    suspend fun speak(parts: kotlinx.coroutines.channels.ReceiveChannel<String>, root: String, played: () -> Unit) {
+        val base = File(root)
+        val model = base.walkTopDown().firstOrNull { it.isFile && it.name=="model.onnx" }
+            ?: error("Im Piper-Paket fehlt das ONNX-Modell.")
+        val dir = checkNotNull(model.parentFile)
+        val tokens = File(dir,"tokens.txt")
+        val espeak = File(dir,"espeak-ng-data")
+        require(tokens.isFile && espeak.isDirectory) { "Im Piper-Paket fehlen Tokens oder Phonem-Daten." }
+        val config = OfflineTtsConfig(model=OfflineTtsModelConfig(vits=OfflineTtsVitsModelConfig(
+            model=model.path,tokens=tokens.path,dataDir=espeak.path),numThreads=1))
+        val tts = OfflineTts(config=config)
         try {
-            val rate=tts.sampleRate()
-            val output=AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_FLOAT).coerceAtLeast(rate*4)).setTransferMode(AudioTrack.MODE_STREAM).build()
+            val rate = tts.sampleRate()
+            val minimum = AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT)
+            check(minimum>0) { "Piper-Audioformat ($rate Hz) nicht verfügbar." }
+            val output = AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(maxOf(minimum,rate/2))
+                .setTransferMode(AudioTrack.MODE_STREAM).build()
             try {
-                check(output.state==AudioTrack.STATE_INITIALIZED) { "Audioausgabe konnte nicht gestartet werden." }
+                check(output.state==AudioTrack.STATE_INITIALIZED) { "Piper-Audioausgabe konnte nicht starten." }
                 output.play()
                 var written=0L
-                var writeFailed=false
-                for (line in text.lineSequence().flatMap { it.chunked(400).asSequence() }) {
-                    if(!speaking.get() || writeFailed) break
-                    tts.generateWithCallback(line,callback={ samples ->
-                        var position=0
-                        while(position<samples.size && speaking.get()) {
-                            val count=output.write(samples,position,minOf(2048,samples.size-position),AudioTrack.WRITE_BLOCKING)
-                            if(count<=0) { writeFailed=true; break }
-                            position+=count
-                            written+=count
-                        }
-                        if(speaking.get() && position==samples.size) 1 else 0
-                    })
+                val pcm=ShortArray(2048)
+                for(part in parts) {
+                    if(!speaking.get()) break
+                    val samples=tts.generate(part).samples
+                    check(samples.isNotEmpty()) { "Piper hat keine Audiodaten erzeugt." }
+                    var pos=0
+                    while(pos<samples.size && speaking.get()) {
+                        val count=minOf(pcm.size,samples.size-pos)
+                        for(i in 0 until count) pcm[i]=(samples[pos+i].coerceIn(-1f,1f)*32767f).toInt().toShort()
+                        val size=output.write(pcm,0,count,AudioTrack.WRITE_BLOCKING)
+                        check(size>0) { "Piper-Audiowiedergabe fehlgeschlagen ($size)." }
+                        pos+=size
+                        written+=size
+                    }
+                    val deadline=System.nanoTime()+10_000_000_000L
+                    while(speaking.get() && Integer.toUnsignedLong(output.playbackHeadPosition)<written &&
+                        System.nanoTime()<deadline) kotlinx.coroutines.delay(20)
+                    played()
                 }
-                check(!writeFailed || !speaking.get()) { "Audio konnte nicht wiedergegeben werden." }
-                val deadline=System.nanoTime()+10_000_000_000L
-                while(speaking.get() && output.playbackHeadPosition.toLong()<written && System.nanoTime()<deadline) Thread.sleep(15)
             } finally { try { output.stop() } finally { output.release() } }
         } finally { speaking.set(false); tts.release() }
     }

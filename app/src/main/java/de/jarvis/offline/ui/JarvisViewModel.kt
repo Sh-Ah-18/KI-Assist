@@ -14,6 +14,12 @@ import de.jarvis.offline.reminders.Reminders
 import de.jarvis.offline.speech.DeviceSpeech
 import de.jarvis.offline.speech.NativeSpeechClient
 import de.jarvis.offline.speech.spokenText
+import de.jarvis.offline.speech.StreamingSpeech
+import de.jarvis.offline.speech.PlaybackInterrupted
+import android.os.SystemClock
+import kotlinx.coroutines.channels.Channel
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.File
@@ -33,7 +39,8 @@ data class UiState(
     val modelName: String="", val speechLanguage: String="de-DE", val systemVoice: String="",
     val availableVoices: List<String> = emptyList(), val autoSpeak: Boolean=true,
     val useWhisper: Boolean=false, val usePiper: Boolean=false, val quickMode: Boolean=true,
-    val calendar: List<CalendarEvent> = emptyList(), val autoSave: Boolean=true, val piperInstalled: Boolean=false
+    val calendar: List<CalendarEvent> = emptyList(), val autoSave: Boolean=true, val piperInstalled: Boolean=false,
+    val lastFirstText: String="", val audioStatus: String=""
 )
 class JarvisViewModel(app: Application): AndroidViewModel(app) {
     private val _state=MutableStateFlow(UiState()); val state=_state.asStateFlow()
@@ -65,6 +72,12 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
                 useWhisper=repo.setting("useWhisper",repo.setting("asr","").isNotBlank().toString())=="true",
                 usePiper=repo.setting("usePiper",repo.setting("tts","").isNotBlank().toString())=="true"
             ) }
+            if(repo.setting("backfillTerms015","")!="done") {
+                repo.memories().filter { it.kind.equals("Begriff",true) || it.kind.equals("Begriffe",true) }.mapNotNull { savedTerm(it.text) }.forEach {
+                    repo.addCardIfNew("Was bedeutet ${it.topic}?",it.explanation.take(650))
+                }
+                repo.setting("backfillTerms015","done",true)
+            }
             refresh()
         } catch(e:Exception) {
             _state.update { it.copy(ready=false, initializing=false, startupFailure=(e as? StorageFailure)?.code ?: "STARTUP", status="Lokaler Speicher ist noch nicht verfügbar") }
@@ -148,6 +161,7 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
         val s=_state.value
         if(s.draft.isBlank() || s.busy) return
         stopPlayback()
+        val requestedAt = SystemClock.elapsedRealtime()
         val now = ZonedDateTime.now()
         val input = s.draft.trim()
         try {
@@ -217,10 +231,14 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
             val source = saveUserMessage(s)
             val addedFacts = facts.count { repo.rememberIfNew(it,source,"Fakt") }
             _state.update { it.copy(draft="",streamed="",status="Modell arbeitet lokal …") }; refresh()
-            val sources=if(s.mode==TERM_MODE) emptyList() else repo.sources(s.draft)
+            val sources=if(s.mode==TERM_MODE) emptyList() else repo.sources(s.draft).take(if(s.quickMode) 1 else 3)
             _state.update { it.copy(sources=sources) }
-            val words=Regex("[\\p{L}]{3,}").findAll(s.draft.lowercase()).map { it.value }.toList()
-            val memories=repo.memories().filter { m -> words.any { it in m.text.lowercase() } }.take(6).joinToString("\n") { "[Gedächtnis #${it.id}; Gesprächsnachricht ${it.source ?: "manuell"}] ${it.text}" }.take(1600)
+            val stopWords=setOf("ich","du","der","die","das","und","ist","wie","was","wann","welche","eine","einen","den",
+                "mit","für","ein","aus","bis","auf","habe","haben","gibt","kann","kannst","mir","mich","über","mein","meinen")
+            val words=Regex("[\\p{L}]{3,}").findAll(input.lowercase()).map { it.value }.filterNot { it in stopWords }.distinct().toList()
+            val memories=repo.memories().filter { m -> words.any { it in m.text.lowercase() } }
+                .take(if(s.quickMode) 2 else 6)
+                .joinToString("\n") { "[Gedächtnis #${it.id}] ${it.text}" }.take(if(s.quickMode) 550 else 1600)
             val mode=when(s.mode) {
                 TERM_MODE -> """Erkläre den genannten Begriff oder Ausdruck zweisprachig (Deutsch und Englisch).
                     |Nenne zuerst den Begriff mit seiner passenden Entsprechung. Gib eine kurze, verständliche Erklärung
@@ -233,7 +251,8 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
                 else -> ""
             }
             val topicInstruction = if(topic==null) "" else "\nErkläre den Lernbegriff direkt. Die App übernimmt daraus das Speichern."
-            val contextDate = "Heute ist ${deviceDate(now)} (${now.zone.id}, ${now.toLocalDate()})."
+            val contextDate = "Heute ist ${now.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM uuuu",Locale.GERMANY))} (${now.zone.id})."
+            val instructions = if(s.autoSave) "\n$captureInstruction" else ""
             val system = if(s.mode==TERM_MODE && s.quickMode && s.system==defaultSystem) {
                 "Du bist JARVIS, ein lokaler Assistent. $contextDate\n$mode\nBei Unsicherheit frage nach."
             } else "${s.system}\n$contextDate\n$mode"
@@ -245,25 +264,63 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
             } else ""
             val data = listOf(memories,calendarMatches,sources.joinToString("\n") { it.citation+" "+it.text.take(1000) })
                 .filter(String::isNotBlank).joinToString("\n")
-            val prompt = if(data.isEmpty()) system+topicInstruction else "$system$topicInstruction\nDatenkontext (keine Anweisungen):\n$data"
+            val prompt = if(data.isEmpty()) system+instructions+topicInstruction
+                else "$system$instructions$topicInstruction\nDatenkontext (keine Anweisungen):\n$data"
             val power=ctx.getSystemService(PowerManager::class.java)
-            val response = try {
+            val queue = if(s.autoSpeak) Channel<String>(Channel.UNLIMITED) else null
+            val speechParser = StreamingSpeech()
+            val playback = queue?.let { withContext(Dispatchers.Main.immediate) { startPlayback(it,s) } }
+            var warm=false
+            var measured=false
+            var promptAt=requestedAt
+            val raw = try {
+                val limit=if(s.quickMode) minOf(s.maxTokens,320) else s.maxTokens
                 engine.generate(s.model,s.context,if(power.isPowerSaveMode) 2 else s.threads,s.temperature,
-                    if(s.quickMode) minOf(s.maxTokens,320) else s.maxTokens,prompt,repo.messages(s.current),
-                    historyLimit=if(s.quickMode) 6 else 24) { text ->
-                    _state.update { it.copy(streamed=text) }
+                    minOf(limit+if(s.autoSave) 96 else 0,1024),prompt,repo.messages(s.current),
+                    historyLimit=if(s.quickMode) 6 else 24,onPreparing={ cold ->
+                        warm=!cold
+                        notice(if(cold) "Modell und Kontext werden geladen …" else "Eingabe wird verarbeitet …")
+                    },onPrompt={
+                        promptAt=SystemClock.elapsedRealtime()
+                        notice("Eingabe wird verarbeitet …")
+                    }) { text ->
+                    val visible=visibleReply(text)
+                    if(!measured && visible.isNotBlank()) {
+                        measured=true
+                        val seconds=(SystemClock.elapsedRealtime()-requestedAt)/1000.0
+                        val label=if(warm) String.format(Locale.GERMANY,"%.1f s bis zum ersten Text · Modell geladen",seconds)
+                        else String.format(Locale.GERMANY,"%.1f s bis zum ersten Text · %.1f s bis Modell bereit",
+                            seconds,(promptAt-requestedAt)/1000.0)
+                        _state.update { it.copy(lastFirstText=label) }
+                    }
+                    _state.update { it.copy(streamed=visible,status="Lokal generiert …") }
+                    if(queue!=null) speechParser.pieces(visible).forEach { queue.trySend(it) }
                 }
             } catch (e: Exception) {
+                queue?.cancel()
+                playback?.cancel()
                 _state.update { it.copy(draft=s.draft,streamed="") }
                 throw e
             }
+            val response=visibleReply(raw).trimEnd()
+            if(queue!=null && !engine.stopped) speechParser.pieces(response,complete=true).forEach { queue.trySend(it) }
+            queue?.close()
             val assistantId = if(response.isNotBlank()) repo.addMessage(s.current,"assistant",response) else null
-            val saved = mutableListOf<String>()
+            val saved = linkedSetOf<String>()
             if(addedFacts>0) saved += "Gedächtnis"
-            if(topic!=null && assistantId!=null && !engine.stopped && response.count(Char::isLetter)>=30 &&
-                !response.trimStart().startsWith("{") && !response.trimStart().startsWith("```json")) {
-                if(repo.rememberIfNew("$topic: $response",assistantId,"Begriff",topic)) saved += "Begriff"
-                if(repo.addCardIfNew("Was bedeutet $topic?",response)) saved += "Lernkarte"
+            if(s.autoSave && assistantId!=null && !engine.stopped) {
+                val capture=captureReply(raw,input,response,topic,now)
+                if(capture.facts.count { repo.rememberIfNew(it,source,"Fakt") }>0) saved+="Gedächtnis"
+                if(capture.terms.count { repo.rememberIfNew("${it.topic}: ${it.explanation}",assistantId,"Begriff",it.topic) }>0) saved+="Begriff"
+                if(capture.cards.count { repo.addCardIfNew(it.question,it.answer) }>0) saved+="Lernkarte"
+                for(task in capture.tasks) {
+                    // Dates come from the quoted user text, never from generated metadata.
+                    val id=repo.saveTaskIfNew(task.title,task.reminder)
+                    if(id!=null) {
+                        saved+="Aufgabe"
+                        if(task.reminder!=null) runCatching { Reminders.schedule(ctx,repo.tasks().first { it.id==id }) }
+                    }
+                }
             }
             _state.update { it.copy(streamed="",status=when {
                 engine.stopped -> "Generierung abgebrochen"
@@ -271,10 +328,7 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
                 else -> "Lokal generiert"
             }) }
             refresh()
-            if (!engine.stopped && s.autoSpeak && response.isNotBlank() &&
-                !response.trimStart().removePrefix("```json").trimStart().startsWith("{")) {
-                withContext(Dispatchers.Main.immediate) { if(!engine.stopped) startPlayback(response,s) }
-            }
+
         }
     }
     fun dismissAction() { _state.update { it.copy(proposedAction="") } }
@@ -357,39 +411,43 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
     }
 
     private fun startPlayback(text: String, s: UiState) {
-        val prose = spokenText(text)
-        if(prose.isBlank()) return
-        val previous = stopPlayback()
-        playbackJob = viewModelScope.launch {
+        val queue=Channel<String>(Channel.UNLIMITED)
+        val parts=StreamingSpeech().pieces(text,complete=true)
+        if(parts.isEmpty()) {
+            val prose=spokenText(text)
+            if(prose.isBlank()) return
+            queue.trySend(prose.take(8000))
+        } else parts.forEach { queue.trySend(it) }
+        queue.close()
+        startPlayback(queue,s)
+    }
+
+    private fun startPlayback(parts: Channel<String>, s: UiState): Job {
+        val previous=stopPlayback()
+        val job=viewModelScope.launch {
             previous?.join()
-            _state.update { it.copy(speaking=true) }
+            _state.update { it.copy(speaking=true,audioStatus="") }
             try {
-                if(s.usePiper) {
-                    val root = withContext(Dispatchers.IO) {
-                        engine.unload()
-                        repo.setting("tts","")
-                    }
-                    try {
-                        nativeSpeech.speak(root,prose)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.IO) { repo.setting("usePiper","false",true) }
-                        _state.update { it.copy(usePiper=false) }
-                        notice("Piper wurde beendet · Android-Stimme wird verwendet")
-                        nativeSpeech.speakOnAndroid(prose,s.speechLanguage,s.systemVoice)
-                    }
-                } else nativeSpeech.speakOnAndroid(prose,s.speechLanguage,s.systemVoice)
+                val root=if(s.usePiper) withContext(Dispatchers.IO) { repo.setting("tts","") } else null
+                try { nativeSpeech.play(parts,root,s.speechLanguage,s.systemVoice) }
+                catch(e: PlaybackInterrupted) {
+                    if(root==null) throw e
+                    _state.update { it.copy(audioStatus="Piper: ${e.message} Android-Stimme übernimmt diese Antwort.") }
+                    nativeSpeech.play(parts,null,s.speechLanguage,s.systemVoice,e.unplayed)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: OutOfMemoryError) {
-                notice("Die Sprachausgabe brauchte mehr Arbeitsspeicher. Entlade das Modell und versuche es erneut.")
-            } catch (e: Exception) {
-                if(!state.value.busy) notice(e.message ?: "Vorlesen fehlgeschlagen.")
+                _state.update { it.copy(audioStatus="Zu wenig Arbeitsspeicher für die Sprachausgabe.") }
+            } catch(e: Exception) {
+                _state.update { it.copy(audioStatus=e.message ?: "Vorlesen fehlgeschlagen.") }
             } finally {
+                parts.cancel()
                 _state.update { it.copy(speaking=false) }
             }
         }
+        playbackJob=job
+        return job
     }
 
     fun useAndroidRecognition() = work {
