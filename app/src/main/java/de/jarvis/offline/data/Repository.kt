@@ -10,6 +10,9 @@ import java.io.InputStream
 import java.time.*
 import org.json.*
 
+internal enum class TaskSaveStatus { CREATED, ALREADY_PRESENT, REMINDER_ADDED }
+internal data class TaskSaveResult(val id: Long, val status: TaskSaveStatus)
+
 class Repository(val context: Context) : java.io.Closeable {
     private val db: SQLiteDatabase
     init {
@@ -78,6 +81,7 @@ class Repository(val context: Context) : java.io.Closeable {
     @Synchronized fun deleteConversation(id: Long) {
         db.beginTransaction(); try {
             db.execSQL("DELETE FROM archive WHERE mid IN (SELECT id FROM messages WHERE conversation=?)",arrayOf<Any?>(id))
+            setPendingTaskTitle(id,false)
             db.execSQL("DELETE FROM conversations WHERE id=?",arrayOf<Any?>(id)); db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -103,11 +107,31 @@ class Repository(val context: Context) : java.io.Closeable {
         saveMemory(text,source,kind)
         return true
     }
-    @Synchronized internal fun saveTaskIfNew(title: String, action: ReminderAction?): Long? {
+    @Synchronized internal fun saveCapturedTask(task: CapturedTask, category: String = "Allgemein"): TaskSaveResult {
+        val title = task.title.trim()
+        require(title.isNotEmpty() && title.length<=200) { "Die Aufgabe braucht einen Titel mit maximal 200 Zeichen." }
+        val action = task.reminder
         val key = entryKey(title)
-        if(tasks().any { !it.done && entryKey(it.title)==key && it.local==action?.local?.toString().orEmpty() &&
-                (action==null || (it.zone==action.zone.id && it.repeat==action.repeat)) }) return null
-        return saveTask(title,action,"Allgemein")
+        val matching = tasks().filter { !it.done && entryKey(it.title)==key }
+        val same = if(action==null) matching.firstOrNull() else matching.firstOrNull {
+            it.local==action.local.toString() && it.zone==action.zone.id && it.repeat==action.repeat
+        }
+        if(same!=null) return TaskSaveResult(same.id,TaskSaveStatus.ALREADY_PRESENT)
+        val undated = matching.singleOrNull { it.local.isBlank() }
+        if(action!=null && undated!=null) {
+            editTask(undated.id,undated.title,action,undated.category)
+            return TaskSaveResult(undated.id,TaskSaveStatus.REMINDER_ADDED)
+        }
+        return TaskSaveResult(saveTask(title,action,category),TaskSaveStatus.CREATED)
+    }
+
+    @Synchronized internal fun pendingTaskTitle(conversationId: Long): Boolean =
+        setting("pending.task.title.$conversationId","")=="true"
+
+    @Synchronized internal fun setPendingTaskTitle(conversationId: Long, pending: Boolean) {
+        val key = "pending.task.title.$conversationId"
+        if(pending) setting(key,"true",true)
+        else db.execSQL("DELETE FROM settings WHERE name=?",arrayOf<Any?>(key))
     }
     @Synchronized internal fun addCardIfNew(question: String, answer: String): Boolean {
         if(cards().any { entryKey(it.question)==entryKey(question) }) return false

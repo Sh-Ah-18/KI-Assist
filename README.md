@@ -4,6 +4,16 @@ Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp
 
 Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
+## JARVIS Assistent 0.1.8
+
+[ARM64-APK herunterladen](downloads/JARVIS-0.1.8-assistent-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.8-assistent.txt)
+
+Die APK aktualisiert **JARVIS Assistent 0.1.7** mit derselben Paket-ID und derselben Signatur.
+
+- „Was muss ich bis Montag vorbereiten?“ liefert eine kurze Zusammenfassung zum Lesen und Vorlesen. Für eine ausführliche Übersicht funktioniert „Welche Termine habe ich am Montag?“.
+- JARVIS speichert konkrete Aufgaben lokal auch bei deaktivierter automatischer Ablage, wenn du ausdrücklich darum bittest. Bei einem offenen Wunsch wie „Kannst du eine Aufgabe anlegen?“ fragt JARVIS nach dem Titel. Antworte mit dem Titel oder sage „Abbrechen“.
+- **Als Aufgabe** unter einer eigenen Nachricht öffnet ein bearbeitbares Formular. Eine spätere Erinnerung zu einer gleichnamigen offenen Aufgabe ohne Datum ergänzt den vorhandenen Eintrag.
+
 ## JARVIS Assistent 0.1.7
 
 [ARM64-APK herunterladen](downloads/JARVIS-0.1.7-assistent-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.7-assistent.txt)

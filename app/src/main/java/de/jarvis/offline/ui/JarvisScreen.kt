@@ -58,6 +58,7 @@ private val shape=RoundedCornerShape(20.dp)
         var memoryKind by remember { mutableStateOf("Fakt") }
         var source by remember { mutableStateOf<Long?>(null) }
         var editingTask by remember { mutableStateOf<Task?>(null) }
+        var taskFromChat by remember { mutableStateOf<CapturedTask?>(null) }
         var action by remember { mutableStateOf("") }
         var exportConversation by remember { mutableStateOf<Long?>(null) }
         val context=LocalContext.current
@@ -138,7 +139,27 @@ private val shape=RoundedCornerShape(20.dp)
                     }
                 }
                 else when(tab) {
-                    0 -> Chat(s,vm,onMic={startMic()},onVoice={startMic(conversation=true)},onHistory={dialog="history"},onMemory={ source=it.id; memory=null; memoryKind=if(s.mode==TERM_MODE && it.role=="assistant") "Begriff" else "Fakt"; action=it.text; dialog="memory" },onAction={ text -> editingTask=null; action=text; dialog="task" },onModel={tab=5})
+                    0 -> Chat(
+                        s, vm, onMic = { startMic() }, onVoice = { startMic(conversation = true) },
+                        onHistory = { dialog = "history" },
+                        onMemory = {
+                            source = it.id
+                            memory = null
+                            memoryKind = if (s.mode == TERM_MODE && it.role == "assistant") "Begriff" else "Fakt"
+                            action = it.text
+                            dialog = "memory"
+                        },
+                        onAction = { text -> editingTask = null; action = text; dialog = "task" },
+                        onModel = { tab = 5 },
+                        onTaskFromMessage = { message ->
+                            val now = ZonedDateTime.now()
+                            val sentAt = Instant.ofEpochMilli(message.time).atZone(now.zone)
+                            taskFromChat = taskIntent(message.text, sentAt)?.tasks?.singleOrNull()?.let { task ->
+                                task.copy(reminder = task.reminder?.takeIf { it.instant().isAfter(now.toInstant()) })
+                            }
+                            dialog = "taskFromChat"
+                        }
+                    )
                     1 -> MemoryScreen(s,vm,onOpenChat={id -> vm.selectChat(id);tab=0},onAdd={kind -> memory=null;memoryKind=kind;source=null;action="";dialog="memory"},onEdit={memory=it;memoryKind=it.kind;source=it.source;action=it.text;dialog="memory"})
                     2 -> TasksScreen(s,vm,onAdd={editingTask=null;action="";dialog="task"},onEdit={t -> editingTask=t; action="";dialog="task"},onCalendar={dialog="calendar"},onNotify={if(Build.VERSION.SDK_INT>=33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.notice("Benachrichtigungen sind in den Android-Einstellungen verwaltbar")},onExact={if(Build.VERSION.SDK_INT>=31) context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${context.packageName}")))})
                     3 -> LibraryScreen(s,vm,onImport={documentPicker.launch(arrayOf("application/pdf","text/plain"))})
@@ -146,11 +167,6 @@ private val shape=RoundedCornerShape(20.dp)
                     5 -> SettingsScreen(s,vm,onModel={modelPicker.launch(arrayOf("*/*"))},onSpeech={kind -> speechKind=kind; speechPicker.launch(arrayOf("*/*"))},onExport={requestExport(null)},onRestore={backupPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))},onDelete={dialog="wipe"},onHelp={dialog="help"},onLicenses={dialog="licenses"})
                 }
             }
-        }
-        if(s.proposedAction.isNotBlank()) TaskDialog(s.proposedAction,onDismiss=vm::dismissAction) { title,reminder,category ->
-            vm.addTask(title,reminder,category)
-            vm.dismissAction()
-            vm.draft("")
         }
         when(dialog) {
             "history" -> AlertDialog(onDismissRequest={dialog=null},title={Text("Gesprächsarchiv")},text={LazyColumn {
@@ -164,6 +180,10 @@ private val shape=RoundedCornerShape(20.dp)
             "memory" -> MemoryDialog(action,memoryKind,source,onDismiss={dialog=null}) { text,kind -> vm.saveMemory(text,kind,source,memory?.id); dialog=null }
             "task" -> TaskDialog(action,onDismiss={dialog=null},existing=editingTask) { title,reminder,category ->
                 vm.addTask(title,reminder,category,editingTask?.id)
+                dialog=null
+            }
+            "taskFromChat" -> TaskDialog("", onDismiss={dialog=null}, prefill=taskFromChat) { title,reminder,category ->
+                vm.saveTaskFromMessage(title,reminder,category)
                 dialog=null
             }
             "calendar" -> Confirm("Kalender importieren","Wähle eine ICS-Datei oder einen ZIP-Kalenderexport. Die Termine ersetzen den letzten erfolgreichen Import.",onDismiss={dialog=null},label="Datei auswählen") {
@@ -194,7 +214,17 @@ private val shape=RoundedCornerShape(20.dp)
         Column { Text(title,fontWeight=FontWeight.SemiBold,fontSize=14.sp); Spacer(Modifier.height(6.dp));Text(text,color=muted,fontSize=12.sp,lineHeight=19.sp) }
     } }
 }
-@Composable private fun Chat(s: UiState,vm: JarvisViewModel,onMic: ()->Unit,onVoice: ()->Unit,onHistory: ()->Unit,onMemory: (Message)->Unit,onAction: (String)->Unit,onModel: ()->Unit) {
+@Composable private fun Chat(
+    s: UiState,
+    vm: JarvisViewModel,
+    onMic: () -> Unit,
+    onVoice: () -> Unit,
+    onHistory: () -> Unit,
+    onMemory: (Message) -> Unit,
+    onAction: (String) -> Unit,
+    onModel: () -> Unit,
+    onTaskFromMessage: (Message) -> Unit
+) {
     val list=rememberLazyListState()
     LaunchedEffect(s.messages.size,s.streamed.length) { if(list.layoutInfo.totalItemsCount>0) list.scrollToItem(list.layoutInfo.totalItemsCount-1) }
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -242,6 +272,13 @@ private val shape=RoundedCornerShape(20.dp)
                                     IconButton(onClick={vm.speak(visibleReply(m.text))},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.VolumeUp,"Offline vorlesen",modifier=Modifier.size(16.dp),tint=muted)}
                                     val candidate=m.text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
                                     if(candidate.startsWith("{") && candidate.endsWith("}")) TextButton(onClick={onAction(candidate)},enabled=!s.busy){Text("Aktion prüfen",fontSize=11.sp)}
+                                }
+                                if (m.role == "user") {
+                                    TextButton(onClick = { onTaskFromMessage(m) }, enabled = !s.busy) {
+                                        Icon(Icons.Outlined.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Als Aufgabe", fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }
@@ -544,13 +581,17 @@ private val shape=RoundedCornerShape(20.dp)
         dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}}
     )
 }
-@Composable private fun TaskDialog(json: String,onDismiss: ()->Unit,existing: Task?=null,onSave: (String,ReminderAction?,String)->Unit) {
-    val proposal=remember(json) { runCatching { ReminderAction.parse(json,Instant.MIN) }.getOrNull() }
+@Composable private fun TaskDialog(json: String,onDismiss: ()->Unit,existing: Task?=null,prefill: CapturedTask?=null,onSave: (String,ReminderAction?,String)->Unit) {
+    val proposal=remember(json,prefill) {
+        prefill?.reminder ?: json.takeIf(String::isNotBlank)?.let {
+            runCatching { ReminderAction.parse(it,Instant.MIN) }.getOrNull()
+        }
+    }
     val local=remember(existing,proposal) {
         existing?.local?.takeIf(String::isNotBlank)?.let(LocalDateTime::parse) ?: proposal?.local
     }
     var setReminder by remember { mutableStateOf(local!=null || json.isNotBlank()) }
-    var title by remember { mutableStateOf(existing?.title ?: proposal?.title.orEmpty()) }
+    var title by remember { mutableStateOf(existing?.title ?: prefill?.title ?: proposal?.title.orEmpty()) }
     var date by remember { mutableStateOf((local?.toLocalDate() ?: LocalDate.now().plusDays(1)).toString()) }
     var time by remember { mutableStateOf(local?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "17:00") }
     var zone by remember { mutableStateOf(existing?.zone ?: proposal?.zone?.id ?: ZoneId.systemDefault().id) }

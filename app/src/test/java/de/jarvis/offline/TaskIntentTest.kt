@@ -68,6 +68,65 @@ class TaskIntentTest {
         assertNull(taskIntent("Muss ich TI lernen", now))
     }
 
+    @Test fun resolvesExplicitTaskRequestsFromSpeech() {
+        val commands = listOf(
+            "Kannst du bitte eine Aufgabe anlegen: TI lernen?",
+            "Leg mir eine neue Aufgabe mit dem Titel TI lernen an.",
+            "Trag ein, dass ich TI lernen muss.",
+            "Schreib dir auf, dass ich TI lernen muss.",
+            "Schreib TI lernen auf meine Aufgabenliste.",
+            "TI lernen auf meine Aufgabenliste.",
+            "TI lernen, das bitte unter Aufgaben abspeichern.",
+            "Speichere unter Aufgaben: TI lernen."
+        )
+        for (command in commands) {
+            val intent = taskIntent(command, now)
+            assertEquals(command, true, intent?.explicit)
+            assertEquals(command, "TI lernen", intent?.tasks?.singleOrNull()?.title)
+        }
+        val referred = taskIntent("Speicher das bitte unter Aufgaben.", now, "TI lernen")
+        assertEquals("TI lernen", referred?.task?.title)
+        assertEquals(
+            "TI lernen", taskIntent("Ich muss TI lernen, trag das auf meine Aufgabenliste ein.", now, "Ohne mich einkaufen")
+                ?.tasks?.singleOrNull()?.title
+        )
+    }
+
+    @Test fun emptyTaskRequestsAreExplicitWhileInformationQueriesAreReadOnly() {
+        for (request in listOf(
+            "Kannst du eine Aufgabe anlegen?",
+            "Aufgabe absprechen bitte.",
+            "Speicher das bitte unter Aufgaben.",
+            "Kannst du etwas auf meine Aufgabenliste setzen?"
+        )) {
+            val intent = taskIntent(request, now, "Was bedeutet Praktikumsvorbereitung?")
+            assertEquals(request, true, intent?.explicit)
+            assertEquals(request, emptyList<CapturedTask>(), intent?.tasks)
+        }
+        for (query in listOf(
+            "Was bedeutet Praktikumsvorbereitung?",
+            "Kannst du mir erklären, was es heißt, TI lernen auf meine Aufgabenliste zu schreiben?",
+            "Wie kommt TI lernen auf meine Aufgabenliste?",
+            "Kannst du mir meine offenen Aufgaben vorlesen?",
+            "Aufgabenliste lesen.",
+            "Schreib dir auf, dass ich Informatik studiere.",
+            "Speicher mal ab dass ich Informatik studiere."
+        )) assertNull(query, taskIntent(query, now))
+        assertTrue(isOpenTasksQuery("Hey Jarvis, kannst du mir bitte meine offenen Aufgaben vorlesen?"))
+    }
+
+    @Test fun acceptsShortTitleOrConcreteActionAsClarification() {
+        assertEquals("TI lernen", taskFromClarification("ti lernen", now)?.title)
+        assertEquals("Praktikumsbericht", taskFromClarification("Praktikumsbericht", now)?.title)
+        val scheduled = taskFromClarification("TI lernen, morgen 12 Uhr", now)
+        assertEquals("TI lernen", scheduled?.title)
+        assertEquals(LocalDateTime.of(2026, 12, 13, 12, 0), scheduled?.reminder?.local)
+        for (answer in listOf(
+            "Nein danke", "Lass es", "Das hier", "morgen Nachmittag", "am Montag um 12",
+            "Kannst du mir meine Aufgaben zeigen?", "Was bedeutet Praktikumsvorbereitung?", "Ich studiere Informatik."
+        )) assertNull(answer, taskFromClarification(answer, now))
+    }
+
     @Test fun preservesQuestionsAlongsideConcreteTasksAndKeepsVagueTimesUnscheduled() {
         val mixed = taskIntent(
             "Ich muss noch TI hochladen und was bedeutet Praktikumsvorbereitung?", now

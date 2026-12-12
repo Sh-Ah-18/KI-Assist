@@ -1,0 +1,1 @@
+05bfa08520eb1dd42f857ff7c3097aec33515000a0e341ed3129f8024c1923cc  JARVIS-0.1.8-assistent-arm64.apk

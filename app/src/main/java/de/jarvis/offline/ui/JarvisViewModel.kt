@@ -37,7 +37,7 @@ data class UiState(
     val messages: List<Message> = emptyList(), val memories: List<Memory> = emptyList(), val tasks: List<Task> = emptyList(),
     val documents: List<Pair<Long,String>> = emptyList(), val sources: List<Source> = emptyList(), val cards: List<Card> = emptyList(),
     val searchResults: List<Message> = emptyList(), val draft: String="", val streamed: String="", val mode: String=DEFAULT_MODE,
-    val proposedAction: String="", val model: String="", val context: Int=4096, val threads: Int=6, val temperature: Float=0.7f, val maxTokens: Int=512,
+    val awaitingTaskTitle: Boolean=false, val model: String="", val context: Int=4096, val threads: Int=6, val temperature: Float=0.7f, val maxTokens: Int=512,
     val system: String="", val recording: Boolean=false, val speaking: Boolean=false,
     val voiceConversation: Boolean=false,
     val modelName: String="", val speechLanguage: String="de-DE", val systemVoice: String="",
@@ -104,7 +104,8 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
         val documents = repo.documents()
         val cards = repo.cards()
         val calendar = repo.calendar(AgendaRange(now.toLocalDate(),now.toLocalDate().plusDays(30)),now.zone,20)
-        _state.update { it.copy(conversations=conversations,messages=messages,memories=memories,tasks=tasks,
+        val awaitingTaskTitle = repo.pendingTaskTitle(current)
+        _state.update { it.copy(conversations=conversations,messages=messages,memories=memories,tasks=tasks,awaitingTaskTitle=awaitingTaskTitle,
             documents=documents,cards=cards,calendar=calendar) }
     }
     private fun work(block: suspend ()->Unit) {
@@ -145,10 +146,11 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
     private fun withAside(reply: String, aside: String?): String =
         if(aside==null) reply else "$reply\n\n$aside"
 
-    private suspend fun finishLocalReply(s: UiState, reply: String, allowAside: Boolean = true) {
+    private suspend fun finishLocalReply(s: UiState, reply: String, allowAside: Boolean = true, awaitingTaskTitle: Boolean = false) {
         val full=withAside(reply,if(allowAside) taskAside(s,ZonedDateTime.now()) else null)
         repo.addMessage(s.current,"assistant",full)
-        _state.update { it.copy(draft=if(s.preserveDraft) it.draft else "",sources=emptyList(),status="Auf dem Gerät verarbeitet") }
+        if(s.awaitingTaskTitle!=awaitingTaskTitle) repo.setPendingTaskTitle(s.current,awaitingTaskTitle)
+        _state.update { it.copy(draft=if(s.preserveDraft) it.draft else "",sources=emptyList(),status="Auf dem Gerät verarbeitet",awaitingTaskTitle=awaitingTaskTitle) }
         if(s.autoSpeak) withContext(Dispatchers.Main.immediate) { startPlayback(full,s) }
     }
 
@@ -160,17 +162,17 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
     private fun scheduleSavedTask(id: Long): Boolean =
         runCatching { Reminders.schedule(ctx,repo.tasks().first { it.id==id }) }.isSuccess
 
-    private fun saveCapturedTask(task: CapturedTask): String {
+    private fun saveCapturedTask(task: CapturedTask, category: String = "Allgemein"): String {
         val title = taskTitle(task.title)
-        val id = repo.saveTaskIfNew(title,task.reminder)
+        val saved = repo.saveCapturedTask(task,category)
         return when {
-            id == null -> "„$title“ steht schon in deiner Liste."
-            task.reminder == null -> "Ich habe „$title“ auf deine Aufgabenliste gesetzt."
-            scheduleSavedTask(id) -> {
+            saved.status == TaskSaveStatus.ALREADY_PRESENT -> "„$title“ steht schon auf deiner Aufgabenliste."
+            task.reminder == null -> "Ich habe „$title“ unter Aufgaben gespeichert."
+            scheduleSavedTask(saved.id) -> {
                 val at=deviceDate(task.reminder.local.atZone(task.reminder.zone))
                 if(ctx.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()==false)
-                    "Erinnerung gespeichert für $at. Erlaube unter Aufgaben die Android-Benachrichtigungen."
-                else "Ich erinnere dich am $at an „$title“."
+                    "„$title“ ist unter Aufgaben gespeichert, mit Erinnerung am $at. Erlaube unter Aufgaben die Android-Benachrichtigungen."
+                else "Ich habe „$title“ unter Aufgaben gespeichert und erinnere dich am $at daran."
             }
             else -> "„$title“ steht auf deiner Aufgabenliste. Die Benachrichtigung konnte noch nicht geplant werden."
         }
@@ -178,15 +180,16 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
 
     private suspend fun captureTasks(s: UiState, intent: TaskIntent, now: ZonedDateTime) {
         saveUserMessage(s)
-        val saved = intent.tasks.joinToString("\n",transform=::saveCapturedTask)
+        val saved = intent.tasks.joinToString("\n") { saveCapturedTask(it) }
+        val needsTitle = intent.tasks.isEmpty()
         val timing = if(intent.timingProblem) "Für eine Erinnerung ergänze unter Aufgaben bitte den eindeutigen Tag und die Uhrzeit." else null
         val previous = s.messages.asReversed().asSequence().filter { it.role=="user" }.take(3).map { it.text }.toList()
         val agenda = intent.remainingQuestion?.let { agendaAnswer(it,now,previous) }
         val pending = if(agenda==null) intent.remainingQuestion else null
         val note = pending?.let { "Deine weitere Frage steht im Eingabefeld." }
-        val reply = listOfNotNull(saved.ifBlank { "Welche konkrete Aufgabe soll ich aufschreiben?" },timing,agenda,note)
+        val reply = listOfNotNull(saved.ifBlank { "Wie soll die Aufgabe heißen? Sag einfach den Titel, zum Beispiel „Übungsblatt hochladen“." },timing,agenda,note)
             .joinToString("\n\n")
-        finishLocalReply(s,reply,allowAside=false)
+        finishLocalReply(s,reply,allowAside=false,awaitingTaskTitle=needsTitle)
         if(pending!=null) _state.update { it.copy(draft=appendDictation(it.draft,pending)) }
     }
 
@@ -217,10 +220,20 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
         val requestedAt=SystemClock.elapsedRealtime()
         val now=ZonedDateTime.now()
         val input=text.trim()
+        if(s.awaitingTaskTitle && cancelsTaskClarification(input)) {
+            work { localReply(s,"Aufgabeneingabe abgebrochen.",allowAside=false) }
+            return
+        }
         try {
             val proposal=runCatching { germanReminder(input,now) }.getOrNull()
-            if(proposal!=null && !s.autoSave && !voice) {
-                _state.update { it.copy(proposedAction=proposal.json(),status="Erinnerung zum Speichern bereit") }
+            val previousUser = current.messages.lastOrNull { it.role=="user" }?.text
+            val intent = if(proposal!=null) TaskIntent(listOf(CapturedTask(proposal.title,proposal)),explicit=true)
+                else taskIntent(input,now,previousUser)
+                    ?: if(s.autoSave && (input.startsWith("I need to ",true) || input.startsWith("I have to ",true))) {
+                        naturalTask(input,now)?.let { TaskIntent(listOf(it)) }
+                    } else null
+            if(intent!=null && (s.autoSave || intent.explicit || s.awaitingTaskTitle)) {
+                work { captureTasks(s,intent,now) }
                 return
             }
             memoryCommand(input)?.takeUnless { it.kind=="Begriff" && studyRequest(input,s.mode==TERM_MODE)!=null }?.let { command ->
@@ -229,16 +242,6 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
                     val added=repo.rememberIfNew(fact,saveUserMessage(s),command.kind)
                     finishLocalReply(s,if(added) "Gemerkt: $fact" else "Der Eintrag ist bereits im Gedächtnis.")
                 }
-                return
-            }
-            val previousUser = current.messages.lastOrNull { it.role=="user" }?.text
-            val intent = if(proposal!=null) TaskIntent(listOf(CapturedTask(proposal.title,proposal)),explicit=true)
-                else taskIntent(input,now,previousUser)
-                    ?: if(s.autoSave && (input.startsWith("I need to ",true) || input.startsWith("I have to ",true))) {
-                        naturalTask(input,now)?.let { TaskIntent(listOf(it)) }
-                    } else null
-            if(intent!=null && (s.autoSave || intent.explicit)) {
-                work { captureTasks(s,intent,now) }
                 return
             }
             if(isProfileQuery(input)) {
@@ -286,6 +289,12 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
             return
         }
         val study = studyRequest(input,s.mode==TERM_MODE)
+        if(s.awaitingTaskTitle && studyRequest(input,termMode=false)==null) {
+            taskFromClarification(input,now)?.let { task ->
+                work { captureTasks(s,TaskIntent(listOf(task),explicit=true),now) }
+                return
+            }
+        }
         if(study!=null && (s.mode!=TERM_MODE || study.createCard)) {
             val known = s.memories.asSequence().filter { it.kind.startsWith("Begriff",true) }
                 .mapNotNull { savedTerm(it.text) }.firstOrNull { entryKey(it.topic)==entryKey(study.topic) }
@@ -304,9 +313,7 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
         }
         engine.stopped=false
         work {
-            require(File(s.model).isFile) { "Importiere zuerst ein GGUF-Modell in den Einstellungen." }
-            val battery=ctx.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            check((battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,0) ?: 0)<450) { "Das Gerät ist warm. Bitte vor der Inferenz abkühlen lassen." }
+            if(s.awaitingTaskTitle) repo.setPendingTaskTitle(s.current,false)
             val source=saveUserMessage(s)
             val addedFacts=facts.count { repo.rememberIfNew(it,source,"Fakt") }
             val latest=repo.recentMessages(s.current,1).single()
@@ -314,6 +321,9 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
                 state.copy(draft=if(s.preserveDraft) state.draft else "",streamed="",status="Modell arbeitet lokal …",
                     messages=if(state.messages.lastOrNull()?.id==latest.id) state.messages else state.messages+latest)
             }
+            require(File(s.model).isFile) { "Importiere für Modellantworten ein GGUF-Modell in den Einstellungen." }
+            val battery=ctx.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            check((battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,0) ?: 0)<450) { "Das Gerät ist warm. Bitte vor der Inferenz abkühlen lassen." }
             val sources=if(study!=null || s.documents.isEmpty()) emptyList() else repo.sources(input).take(if(s.quickMode) 1 else 3)
             _state.update { it.copy(sources=sources) }
             val memories=if(study!=null || s.memories.isEmpty()) "" else relevantMemories(input,s.memories,if(s.quickMode) 3 else 8)
@@ -428,7 +438,6 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
             } finally { queue?.close() }
         }
     }
-    fun dismissAction() { _state.update { it.copy(proposedAction="") } }
     fun cancel() {
         voiceJob?.cancel()
         stopPlayback()
@@ -511,7 +520,7 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
             try {
                 previousPlayback?.join()
                 while (isActive) {
-                    val current = state.first { !it.busy && !it.speaking && it.proposedAction.isBlank() }
+                    val current = state.first { !it.busy && !it.speaking }
                     voiceSendRequested = false
                     _voiceTranscript.value = ""
                     _state.update { it.copy(busy=true,recording=true,status="Ich höre zu · zum Senden tippen") }
@@ -530,7 +539,7 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
                     _voiceTranscript.value = ""
                     val lastReply = state.value.messages.lastOrNull { it.role=="assistant" }?.id
                     sendVoice(input)
-                    val replied = state.first { !it.busy && it.proposedAction.isBlank() }.messages
+                    val replied = state.first { !it.busy }.messages
                         .lastOrNull { it.role=="assistant" }?.id != lastReply
                     playbackJob?.join()
                     if (!replied) break
@@ -672,6 +681,13 @@ class JarvisViewModel(app: Application): AndroidViewModel(app) {
     }
     fun saveMemory(text: String, kind: String, source: Long?=null, id: Long?=null) = work { repo.saveMemory(text,source,kind,id); notice("Gedächtniseintrag gespeichert · Änderungen ersetzen den bisherigen Eintrag") }
     fun deleteMemory(id: Long) = work { repo.deleteMemory(id) }
+    fun saveTaskFromMessage(title: String, action: ReminderAction?, category: String) = work {
+        require(action==null || action.instant().isAfter(Instant.now())) { "Die Uhrzeit liegt in der Vergangenheit." }
+        val reply=saveCapturedTask(CapturedTask(title,action),category)
+        val s=state.value
+        if(s.awaitingTaskTitle) repo.setPendingTaskTitle(s.current,false)
+        notice(reply)
+    }
     fun addTask(title: String, action: ReminderAction?, category: String, existing: Long? = null) = work {
         val validatedTitle = taskTitle(title)
         require(action == null || action.instant().isAfter(Instant.now())) { "Die Uhrzeit liegt in der Vergangenheit." }
