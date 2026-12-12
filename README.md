@@ -4,6 +4,19 @@ Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp
 
 Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
+## JARVIS Assistent 0.1.6
+
+[ARM64-APK herunterladen](downloads/JARVIS-0.1.6-assistent-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.6-assistent.txt)
+
+**JARVIS Assistent** lässt sich neben **JARVIS Test 0.1.5** installieren. Der bisherige Signierschlüssel stand für diesen Build nicht zur Verfügung. In der alten App unter **Optionen → Alle Inhalte als JSON exportieren** sichern und die Datei in der neuen App unter **Optionen → JARVIS-Sicherung importieren** öffnen. Das Backup übernimmt Chats, Gedächtnis, Aufgaben, Kalender, Lernkarten und Dokumenttext. GGUF- und Piper-Dateien werden separat importiert.
+
+- Direkte Fragen wie „Was studiere ich?“ werden aus dem lokalen Gedächtnis beantwortet. Erkannte persönliche Angaben lassen sich als kurze Einträge wie **Studium · Informatik** anzeigen. Begriffe haben einen eigenen Titel und eine kurze Definition, auch wenn sie in einer längeren Antwort oder Tabelle erklärt wurden. Erkennbare Ablagezeilen wie `F|` und `T|` bleiben außerhalb des sichtbaren Chats und der Sprachausgabe.
+- Uhrzeit und Datum kommen vom Gerät. „Vergiss nicht, TI hochzuladen“ legt eine offene Aufgabe an. Für eine Android-Erinnerung benötigt JARVIS eine eindeutige Uhrzeit. Offene Aufgaben können einmal am Tag als kurzer Hinweis im Chat erscheinen. Unter **Optionen** lässt sich der Hinweis ausschalten.
+- Das Wellen-Symbol öffnet den Sprachmodus mit einem beleuchteten Kreis. Der Chat bleibt zu sehen. JARVIS sendet erkannte Äußerungen direkt, antwortet und hört anschließend erneut zu. Das Diktat für den Textentwurf ist separat verfügbar.
+- Piper richtet den Audiopuffer an vollständigen PCM-Frames aus. Das behebt die Ursache von `Invalid audio buffer size` bei Stimmen mit ungerader berechneter Puffergröße.
+- Bei langen Chats kürzt die App ältere Gesprächsrunden im Modellkontext. Ein erreichtes Antwortlimit bleibt sichtbar und die Antwort kann fortgesetzt werden. Solange die App sichtbar ist, bleibt der Bildschirm während der Generierung an.
+- **Aufgaben** importiert ICS-Dateien und Kalender-ZIP-Exporte. Einzelne fehlerhafte oder nicht unterstützte Termine werden übersprungen und gezählt. Der bisherige Kalender wird erst nach einem erfolgreichen Import ersetzt.
+
 ## JARVIS Test 0.1.5
 
 [ARM64-Test-APK herunterladen](downloads/JARVIS-0.1.5-test-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.5-test.txt)
@@ -95,21 +108,21 @@ Die APK enthält keine Modellgewichte. Nach der Installation eine lokale GGUF-Da
 - PDF-/UTF-8-TXT-Import, echte PDF-Seitennummern, verschlüsselte FTS5-Abschnitte, begrenzter Kontextabruf und Quellenreferenzen. Bild-PDFs werden als OCR-Fall erkannt.
 - Zweisprachige Begriffserklärungen mit Beispielen. Lernkarten mit Selbstbewertung und Wiederholungsintervallen; promptbasierter Lern-, Kommunikationscoach- und Gewohnheitsmodus.
 - Optionaler Schutz per Android-Biometrie/Gerätesperre, Screenshot-Schutz, deaktiviertes Cloud-Backup und ausgeschlossene Geräteübertragung.
-- Vollständiger eigener Inhalts-Export als bewusst unverschlüsselte JSON-Datei; Löschen von lokalen Inhalten und importierten Modellen.
+- Inhalts-Export und -Import als bewusst unverschlüsselte JSON-Datei. Lokale Inhalte und importierte Modelle lassen sich löschen.
 
 ## Bewusste Grenzen / noch offen
 
-- Kein automatisches Extrahieren und Zusammenführen persönlicher Fakten, keine automatische Widerspruchsdatenbank. Änderungen erfolgen überprüfbar durch den Nutzer.
+- Erkannte persönliche Angaben lassen sich automatisch speichern und unter **Gedächtnis → Persönlich** prüfen und bearbeiten. Widersprüchliche Angaben werden nicht automatisch zusammengeführt.
 - Kein automatischer Lernplan-/Projektfortschritts-Tracker und keine objektive Lernbewertung. Lernpläne und sokratische Fragen entstehen im LLM-Chat; Kartenbewertungen sind Selbstberichte.
 - Keine automatische Morgenübersicht oder Abendreflexionsplanung. Normale wiederkehrende Aufgaben sind möglich.
 - Keine OCR, Embeddings, Vektordatenbank, Wake Words, Websuche, Cloud-Fallbacks oder Bildinferenz.
-- Der Kontext ist begrenzt: letzte 24 Nachrichten plus maximal drei Dokumentabschnitte und bis zu sechs passende Gedächtniseinträge. Passt das tokenisierte Ergebnis nicht, meldet die Engine dies statt heimlich Teile abzuschneiden. Ein neues Gespräch entlastet den Kontext; das Archiv bleibt bestehen.
+- Der Modellkontext umfasst bis zu 24 aktuelle Nachrichten, drei passende Dokumentabschnitte und im Normalmodus acht passende Gedächtniseinträge. Bei Bedarf entfernt die Engine die ältesten Gesprächsrunden aus dem Modellkontext. Die Nachrichten bleiben im Chat gespeichert.
 - Dokumentimport maximal 40 MB / 1500 Seiten; Text wird in 1600-Zeichen-Abschnitte geteilt. Kapitelüberschriften bleiben nur als Teil des extrahierten Texts erhalten.
 - Erinnerungen behalten ihre ausdrücklich gespeicherte Zeitzone. Wiederkehrende Termine in einer DST-Lücke werden vorwärts verschoben; im doppelten Herbstzeitraum gilt die frühere Ausführung. Einmalige mehrdeutige Zeiten werden abgelehnt.
 - Bei deaktivierten Benachrichtigungen bleibt der Termin sichtbar. Android Force Stop verhindert Alarme bis zum erneuten Öffnen. Energiesparregeln können Zustellung verzögern.
 - Sprachmodelle und die tatsächliche Sprachqualität sind auf einem Android-Gerät separat zu prüfen. ZIP-Schemata sind bewusst eingeschränkt.
 - Kein Signatur-/Hashvergleich gegen einen externen Modellkatalog in der App: der Nutzer prüft den Anbieter-Hash vor dem Übertragen. Der berechnete Importhash dient der lokalen Dateiintegrität/-identität.
-- Kein Import eines JSON-Exports. Keystore-gebundene Datenbankdateien lassen sich nicht einfach auf ein anderes Gerät kopieren. Vor Zurücksetzen/Deinstallieren Inhalte exportieren.
+- Für den Gerätewechsel den JSON-Export verwenden. Die verschlüsselte Datenbank ist an den Android Keystore gebunden.
 
 ## Build
 
@@ -144,4 +157,4 @@ Schema-Version 2 ergänzt beim Öffnen einer vorhandenen Datenbank die Kalender-
 
 [Modellimport](docs/MODELS.md) · [Berechtigungen und Datenschutz](docs/PRIVACY.md) · [S24-Ultra-Testplan](docs/DEVICE_TEST_PLAN.md) · [Abhängigkeiten/Lizenzen](docs/DEPENDENCIES.md)
 
-Die Signatur dieser Lieferung liegt nur im privaten Workspace-Verzeichnis `/workspace/shared/jarvis-signing`, außerhalb des Quellcodearchivs. Für signaturkompatible Updates dieses Verzeichnis separat sicher aufbewahren; es wird nicht in einer öffentlichen Repository-Datei oder im Downloadarchiv veröffentlicht. Ein neuer eigener Schlüssel kann eine bereits anders signierte App nicht ohne vorherige Deinstallation ersetzen; vorher exportieren.
+Android verlangt für die Aktualisierung einer installierten App dieselbe Paket-ID und denselben Signierschlüssel. Bei einem Wechsel auf eine separat installierbare Version lassen sich die Inhalte per JSON übernehmen.

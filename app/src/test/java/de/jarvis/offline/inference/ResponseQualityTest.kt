@@ -1,5 +1,6 @@
 package de.jarvis.offline.inference
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,6 +57,12 @@ class ResponseQualityTest {
 
     @Test fun detectsLongRepeatedSuffix() {
         assertTrue(isDegenerateResponse("Einleitender Text. " + "Zehn und hundert ".repeat(20)))
+    }
+
+    @Test fun preservesValidTextBeforeARepeatedSuffix() {
+        val answer = "Die Prüfung beginnt am Freitag um zehn Uhr. "
+        val stream = answer + "wieder und wieder ".repeat(24)
+        assertEquals(answer.length, repetitionStart(stream))
     }
 
     @Test fun acceptsBilingualExamples() {

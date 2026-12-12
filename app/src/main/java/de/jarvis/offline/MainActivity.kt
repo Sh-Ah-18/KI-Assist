@@ -13,7 +13,14 @@ import androidx.compose.material3.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import de.jarvis.offline.ui.*
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MainActivity: ComponentActivity() {
     private val vm: JarvisViewModel by viewModels()
@@ -25,6 +32,18 @@ class MainActivity: ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge(); authenticated=!lockEnabled()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try {
+                    vm.state.map { it.generating || it.recording || it.speaking }.distinctUntilChanged().collect { active ->
+                        if (active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                } finally {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
         setContent {
             if(authenticated) JarvisScreen(vm)
             else MaterialTheme(colorScheme=darkColorScheme()) {
@@ -55,7 +74,10 @@ class MainActivity: ComponentActivity() {
         }
     }
     override fun onStop() {
-        super.onStop();vm.background();cancellation?.cancel();authenticating=false
+        super.onStop()
+        if (!isChangingConfigurations || lockEnabled()) vm.background()
+        cancellation?.cancel()
+        authenticating = false
         if(lockEnabled()) authenticated=false
     }
 }
