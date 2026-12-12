@@ -1,5 +1,6 @@
 package de.jarvis.offline.inference
 
+import de.jarvis.offline.domain.Message
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,6 +64,18 @@ class ResponseQualityTest {
         val answer = "Die Prüfung beginnt am Freitag um zehn Uhr. "
         val stream = answer + "wieder und wieder ".repeat(24)
         assertEquals(answer.length, repetitionStart(stream))
+    }
+
+    @Test fun keepsTransientContextOutOfEarlierTurns() {
+        val history = listOf(
+            Message(1, 1, "user", "Was mache ich heute?", 0),
+            Message(2, 1, "assistant", "Du wolltest lernen.", 0),
+            Message(3, 1, "user", "Benchmark als Begriff speichern", 0)
+        )
+        val prompt = promptHistory(history, 6, "Gerätezeit: 09:15", "Was bedeutet Benchmark?")
+        assertEquals(history.take(2), prompt.take(2))
+        assertEquals("Was bedeutet Benchmark?\n\nGerätezeit: 09:15", prompt.last().text)
+        assertEquals("Benchmark als Begriff speichern", history.last().text)
     }
 
     @Test fun acceptsBilingualExamples() {

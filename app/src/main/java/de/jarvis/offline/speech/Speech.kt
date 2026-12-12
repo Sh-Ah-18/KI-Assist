@@ -2,6 +2,11 @@ package de.jarvis.offline.speech
 
 import android.media.*
 import com.k2fsa.sherpa.onnx.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
@@ -14,7 +19,7 @@ class Speech {
     fun stopRecording() { recording.set(false) }
     fun stopSpeaking() { speaking.set(false) }
     @Suppress("MissingPermission")
-    fun recordAndRecognize(root: String, language: String, handsFree: Boolean, level: (Float) -> Unit): String {
+    fun recordAndRecognize(root: String, language: String, segmentOnPause: Boolean, level: (Float) -> Unit): String {
         val base=File(root); require(base.isDirectory) { "Zuerst ein lokales Whisper-Sprachpaket importieren" }
         val encoder=base.walkTopDown().first { it.name=="encoder.int8.onnx" }
         val dir=encoder.parentFile!!
@@ -29,7 +34,7 @@ class Speech {
                 check(audio.state==AudioRecord.STATE_INITIALIZED) { "Mikrofon nicht verfügbar" }
                 val samples = FloatArray(16_000 * 45)
                 val buffer = ShortArray(1600)
-                val pause = if (handsFree) VoicePauseDetector(16_000) else null
+                val pause = if (segmentOnPause) VoicePauseDetector(16_000) else null
                 var offset = 0
                 try {
                     if (!recording.get()) return ""
@@ -66,7 +71,7 @@ class Speech {
             } finally { recording.set(false); audio.release() }
         } finally { recognizer.release() }
     }
-    suspend fun speak(parts: kotlinx.coroutines.channels.ReceiveChannel<String>, root: String, played: () -> Unit) {
+    internal suspend fun speak(parts: ReceiveChannel<PlaybackSegment>, root: String, played: (Int) -> Unit) {
         val base = File(root)
         val model = base.walkTopDown().firstOrNull { it.isFile && it.name=="model.onnx" }
             ?: error("Im Piper-Paket fehlt das ONNX-Modell.")
@@ -75,7 +80,7 @@ class Speech {
         val espeak = File(dir,"espeak-ng-data")
         require(tokens.isFile && espeak.isDirectory) { "Im Piper-Paket fehlen Tokens oder Phonem-Daten." }
         val config = OfflineTtsConfig(model=OfflineTtsModelConfig(vits=OfflineTtsVitsModelConfig(
-            model=model.path,tokens=tokens.path,dataDir=espeak.path),numThreads=1))
+            model=model.path,tokens=tokens.path,dataDir=espeak.path),numThreads=2))
         val tts = OfflineTts(config=config)
         try {
             val rate = tts.sampleRate()
@@ -91,25 +96,47 @@ class Speech {
             try {
                 check(output.state==AudioTrack.STATE_INITIALIZED) { "Piper-Audioausgabe konnte nicht starten." }
                 output.play()
-                var written=0L
-                val pcm=ShortArray(2048)
-                for(part in parts) {
-                    if(!speaking.get()) break
-                    val samples=tts.generate(part).samples
-                    check(samples.isNotEmpty()) { "Piper hat keine Audiodaten erzeugt." }
-                    var pos=0
-                    while(pos<samples.size && speaking.get()) {
-                        val count=minOf(pcm.size,samples.size-pos)
-                        for(i in 0 until count) pcm[i]=(samples[pos+i].coerceIn(-1f,1f)*32767f).toInt().toShort()
-                        val size=output.write(pcm,0,count,AudioTrack.WRITE_BLOCKING)
-                        check(size>0) { "Piper-Audiowiedergabe fehlgeschlagen ($size)." }
-                        pos+=size
-                        written+=size
+                coroutineScope {
+                    val marks = Channel<Pair<Int, Long>>(PIPER_PARTS_IN_FLIGHT)
+                    val monitor = launch {
+                        for ((index, frames) in marks) {
+                            val deadline = System.nanoTime() + 10_000_000_000L
+                            while (speaking.get() && Integer.toUnsignedLong(output.playbackHeadPosition) < frames) {
+                                check(System.nanoTime() < deadline) { "Piper-Wiedergabe steht still." }
+                                delay(15L)
+                            }
+                            if (speaking.get()) played(index)
+                        }
                     }
-                    val deadline=System.nanoTime()+10_000_000_000L
-                    while(speaking.get() && Integer.toUnsignedLong(output.playbackHeadPosition)<written &&
-                        System.nanoTime()<deadline) kotlinx.coroutines.delay(20)
-                    played()
+                    var written = 0L
+                    val pcm = ShortArray(2048)
+                    try {
+                        pipelineSpeech(
+                            parts,
+                            synthesize = { part ->
+                                val samples = tts.generate(part.text).samples
+                                check(samples.isNotEmpty()) { "Piper hat keine Audiodaten erzeugt." }
+                                part.index to samples
+                            },
+                            write = { (index, samples) ->
+                                var pos = 0
+                                while (pos < samples.size && speaking.get()) {
+                                    val count = minOf(pcm.size, samples.size - pos)
+                                    for (i in 0 until count) {
+                                        pcm[i] = (samples[pos + i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                                    }
+                                    val size = output.write(pcm, 0, count, AudioTrack.WRITE_BLOCKING)
+                                    check(size > 0) { "Piper-Audiowiedergabe fehlgeschlagen ($size)." }
+                                    pos += size
+                                    written += size
+                                }
+                                if (pos == samples.size) marks.send(index to written)
+                            }
+                        )
+                    } finally {
+                        marks.close()
+                    }
+                    monitor.join()
                 }
             } finally {
                 try {

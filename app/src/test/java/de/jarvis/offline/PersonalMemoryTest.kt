@@ -56,6 +56,14 @@ class PersonalMemoryTest {
         )
     }
 
+    @Test fun splitsSpokenProfileFieldsAndReadsOldCombinedEntries() {
+        val spoken = "Mein Name ist Alex und studiere Mathematik und bin momentan im dritten Semester Speicher das bitte unter Gedächtnis ab"
+        assertEquals(listOf("Name: Alex", "Studium: Mathematik", "Semester: dritten Semester"),
+            personalFacts(spoken).map(::compactFact))
+        val oldEntry = Memory(1, "Name: Alex und studiere Mathematik und bin momentan im dritten Semester", null, "Fakt")
+        assertEquals("In deinem Gedächtnis steht **Studium** – Mathematik.",memoryReply("Was studiere ich?",listOf(oldEntry)))
+    }
+
     @Test fun shortensLegacyWholeReplyWithABoldTitle() {
         val raw="**Accountability**\nVerantwortung für die eigenen Entscheidungen übernehmen.\nBeispiel: Eine lange Geschichte."
         val entry=checkNotNull(savedTerm(raw))

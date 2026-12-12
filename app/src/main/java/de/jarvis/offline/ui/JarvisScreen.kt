@@ -255,10 +255,12 @@ private val shape=RoundedCornerShape(20.dp)
         }
         if(s.voiceConversation) {
             val level by vm.voiceLevel.collectAsStateWithLifecycle()
+            val transcript by vm.voiceTranscript.collectAsStateWithLifecycle()
             VoiceConversationPanel(
                 listening=s.recording,
                 speaking=s.speaking,
                 level=level,
+                transcript=transcript,
                 onFinishInput=vm::finishVoiceInput,
                 onEnd=vm::endVoiceConversation
             )
@@ -430,7 +432,7 @@ private val shape=RoundedCornerShape(20.dp)
         InfoCard(if(s.model.isBlank()) "Noch kein GGUF importiert" else s.modelName.ifBlank { "GGUF im privaten Speicher" },if(s.model.isBlank()) "Für kurze Wartezeiten: Qwen3-1.7B Q4_K_M, 2048 Kontexttokens und 4 Threads." else "Das Modell wird beim Senden geladen. Bei Speicherproblemen mit 2048 Kontexttokens und 4 Threads beginnen.",Icons.Outlined.Memory)
         Row { Button(onClick=onModel,enabled=!s.busy){Text("GGUF importieren")};TextButton(onClick=vm::releaseModel,enabled=!s.busy){Text("RAM freigeben")} }
         TextButton(onClick=onHelp){Text("Modell- und Sprachanleitung")}
-        if(s.lastFirstText.isNotEmpty()) Text("Letzte Antwort · ${s.lastFirstText}",fontSize=12.sp,color=muted)
+        if(s.lastFirstText.isNotEmpty()) Text("Letzte Modellantwort · ${s.lastFirstText}",fontSize=12.sp,color=muted)
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Schnelle Antworten",fontSize=14.sp)
@@ -490,7 +492,7 @@ private val shape=RoundedCornerShape(20.dp)
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Automatisch aus dem Chat speichern",fontSize=14.sp)
-                Text("Erkannte persönliche Angaben, Aufgaben, Begriffe und Lernkarten",fontSize=12.sp,color=muted)
+                Text("Erkannte persönliche Angaben, konkrete Aufgaben und erklärte Begriffe",fontSize=12.sp,color=muted)
             }
             Switch(checked=s.autoSave,onCheckedChange=vm::autoSave,enabled=!s.busy)
         }

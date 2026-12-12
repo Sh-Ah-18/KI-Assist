@@ -1,5 +1,51 @@
 package de.jarvis.offline.speech
 
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+internal const val PIPER_PARTS_IN_FLIGHT = 3
+
+internal data class PlaybackSegment(val index: Int, val text: String)
+
+internal suspend fun <T, R> pipelineSpeech(
+    parts: ReceiveChannel<T>,
+    synthesize: suspend (T) -> R,
+    write: suspend (R) -> Unit
+) = coroutineScope {
+    val clips = Channel<R>(1)
+    launch {
+        try {
+            for (part in parts) clips.send(synthesize(part))
+        } finally {
+            clips.close()
+        }
+    }
+    for (clip in clips) write(clip)
+}
+
+/** A recognizer endpoint finishes a chunk. Only a user action can finish the turn. */
+internal class VoiceTurnInput {
+    private val transcript = StringBuilder()
+    var finishRequested: Boolean = false
+        private set
+
+    fun append(chunk: String) {
+        val text = chunk.trim()
+        if (text.isNotEmpty()) {
+            if (transcript.isNotEmpty()) transcript.append(' ')
+            transcript.append(text)
+        }
+    }
+
+    fun requestFinish() {
+        finishRequested = true
+    }
+
+    fun textToSend(): String? = if (finishRequested) transcript.toString() else null
+}
+
 /** AudioTrack requires complete PCM16 frames, even when the model rate ends in an odd value. */
 internal fun piperPcmBufferBytes(minimumBytes: Int, sampleRate: Int): Int {
     val frameBytes = Short.SIZE_BYTES
@@ -8,7 +54,7 @@ internal fun piperPcmBufferBytes(minimumBytes: Int, sampleRate: Int): Int {
     return maxOf(minimumFrames, quarterSecondFrames) * frameBytes
 }
 
-/** Detects a speech pause for the hands-free Whisper path. Input is measured in PCM samples. */
+/** Detects a Whisper chunk boundary using PCM samples. */
 internal class VoicePauseDetector(private val sampleRate: Int) {
     private var ambient = 0.003f
     private var voiced = 0

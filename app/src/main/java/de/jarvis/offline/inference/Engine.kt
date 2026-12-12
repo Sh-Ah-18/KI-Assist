@@ -10,6 +10,7 @@ object NativeBridge {
     init { System.loadLibrary("jarvis") }
     external fun load(path: String, context: Int, threads: Int): Long
     external fun unload(handle: Long)
+    external fun setThreads(handle: Long, threads: Int)
     external fun resetCancel()
     external fun cancel()
     external fun generate(
@@ -18,6 +19,8 @@ object NativeBridge {
         texts: Array<String>,
         temperature: Float,
         limit: Int,
+        fastPrompt: Boolean,
+        promptStats: IntArray,
         callback: TokenCallback
     ): Int
 }
@@ -33,11 +36,17 @@ enum class GenerationEnd {
 
 data class GenerationResult(val text: String, val end: GenerationEnd)
 
+data class PromptStats(val promptTokens: Int, val reusedTokens: Int, val elapsedMillis: Long) {
+    val evaluatedTokens: Int get() = promptTokens - reusedTokens
+}
+
 class Engine {
     private val mutex = Mutex()
     private val cancelLock = Any()
     private var handle = 0L
-    private var config = ""
+    private data class ModelConfig(val path: String, val context: Int)
+    private var config: ModelConfig? = null
+    private var activeThreads = 0
     @Volatile var stopped = false
 
     fun cancel() = synchronized(cancelLock) {
@@ -48,7 +57,8 @@ class Engine {
     suspend fun unload() = mutex.withLock {
         if (handle != 0L) NativeBridge.unload(handle)
         handle = 0L
-        config = ""
+        config = null
+        activeThreads = 0
     }
 
     suspend fun generate(
@@ -60,45 +70,59 @@ class Engine {
         system: String,
         messages: List<Message>,
         historyLimit: Int = 24,
+        fastPrompt: Boolean = false,
+        turnContext: String = "",
+        inputOverride: String? = null,
         onPreparing: (Boolean) -> Unit = {},
         onPrompt: () -> Unit = {},
+        onPromptStats: (PromptStats) -> Unit = {},
         onText: (String) -> Unit
     ): GenerationResult = mutex.withLock {
         synchronized(cancelLock) {
             if (stopped) return@withLock GenerationResult("", GenerationEnd.CANCELLED)
             NativeBridge.resetCancel()
         }
-        val key = "$path/$context/$threads"
+        val key = ModelConfig(path, context)
         onPreparing(config != key)
         if (config != key) {
             if (handle != 0L) NativeBridge.unload(handle)
             handle = 0L
-            config = ""
+            config = null
+            activeThreads = 0
             try {
                 handle = NativeBridge.load(path, context, threads)
                 check(handle != 0L)
                 config = key
+                activeThreads = threads
             } catch (e: IllegalStateException) {
                 if (stopped) return@withLock GenerationResult("", GenerationEnd.CANCELLED)
                 throw e
             }
         }
         if (stopped) return@withLock GenerationResult("", GenerationEnd.CANCELLED)
+        if (activeThreads != threads) {
+            NativeBridge.setThreads(handle, threads)
+            activeThreads = threads
+        }
         onPrompt()
 
-        val recent = mutableListOf<Message>()
-        for (message in messages.takeLast(historyLimit).dropWhile { it.role != "user" }) {
-            if (message.role == "assistant" && isDegenerateResponse(message.text)) continue
-            if (recent.lastOrNull()?.role == message.role) recent.removeAt(recent.lastIndex)
-            recent += message
-        }
+        val recent = promptHistory(messages, historyLimit, turnContext, inputOverride)
         val roles = arrayOf("system") + recent.map { it.role }
         val texts = arrayOf(system) + recent.map { it.text }
         val bytes = ByteArrayOutputStream()
         var repetitionAt: Int? = null
         var lastUpdate: Long? = null
-        val nativeEnd = NativeBridge.generate(handle, roles, texts, temperature, maxTokens) callback@ { piece ->
+        val stats = IntArray(3)
+        var statsReported = false
+        fun publishStats() {
+            if (!statsReported && stats[0] > 0) {
+                statsReported = true
+                onPromptStats(PromptStats(stats[0], stats[1], stats[2].toLong()))
+            }
+        }
+        val nativeEnd = NativeBridge.generate(handle, roles, texts, temperature, maxTokens, fastPrompt, stats) callback@ { piece ->
             if (stopped) return@callback false
+            publishStats()
             bytes.write(piece)
             val now = System.nanoTime()
             if (lastUpdate?.let { now - it >= 50_000_000L } != false) {
@@ -109,6 +133,7 @@ class Engine {
             }
             repetitionAt == null
         }
+        publishStats()
         val raw = bytes.toString("UTF-8").trimEnd('\uFFFD')
         val loop = repetitionAt ?: repetitionStart(raw)
         val end = when {
@@ -124,6 +149,25 @@ class Engine {
         }
         GenerationResult(text, end)
     }
+}
+
+internal fun promptHistory(
+    messages: List<Message>,
+    limit: Int,
+    turnContext: String,
+    inputOverride: String?
+): List<Message> {
+    val recent = mutableListOf<Message>()
+    for (message in messages.takeLast(limit).dropWhile { it.role != "user" }) {
+        if (message.role == "assistant" && isDegenerateResponse(message.text)) continue
+        if (recent.lastOrNull()?.role == message.role) recent.removeAt(recent.lastIndex)
+        recent += message
+    }
+    val latest = recent.lastOrNull()?.takeIf { it.role == "user" } ?: return recent
+    val current = inputOverride?.takeIf { it.isNotBlank() } ?: latest.text
+    val text = if (turnContext.isBlank()) current else "$current\n\n$turnContext"
+    recent[recent.lastIndex] = latest.copy(text = text)
+    return recent
 }
 
 private val words = Regex("[\\p{L}\\p{N}]+")

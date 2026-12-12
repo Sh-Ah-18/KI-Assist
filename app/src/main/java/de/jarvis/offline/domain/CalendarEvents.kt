@@ -8,7 +8,6 @@ import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.time.temporal.ChronoUnit
 import java.time.temporal.Temporal
-import java.time.temporal.TemporalAdjusters
 import java.time.temporal.TemporalAmount
 import java.util.Locale
 import java.util.Properties
@@ -16,11 +15,13 @@ import java.util.ServiceConfigurationError
 import java.util.zip.ZipInputStream
 
 data class CalendarEvent(val title: String, val start: Instant, val end: Instant, val allDay: Boolean) {
-    fun label(zone: ZoneId): String {
+    fun label(zone: ZoneId): String = "${timeLabel(zone)} · $title"
+
+    internal fun timeLabel(zone: ZoneId): String {
         if (allDay) {
             val first = start.atZone(ZoneOffset.UTC).toLocalDate()
             val last = end.minusMillis(1).atZone(ZoneOffset.UTC).toLocalDate()
-            return "${first.format(shortDate)}${if (last != first) "–${last.format(shortDate)}" else ""} ganztägig · $title"
+            return "${first.format(shortDate)}${if (last != first) "–${last.format(shortDate)}" else ""} ganztägig"
         }
         val from = start.atZone(zone)
         val until = end.atZone(zone)
@@ -29,7 +30,7 @@ data class CalendarEvent(val title: String, val start: Instant, val end: Instant
             from.toLocalDate() == until.toLocalDate() -> "–${until.format(clockTime)}"
             else -> " bis ${until.format(dateTime)}"
         }
-        return "${from.format(dateTime)}$through · $title"
+        return "${from.format(dateTime)}$through"
     }
 }
 
@@ -334,22 +335,4 @@ private fun calendarTitle(text: String): String = Regex("\\\\([nN,;\\\\])").repl
 data class AgendaRange(val start: LocalDate, val end: LocalDate) {
     fun title(): String = if (start.plusDays(1) == end) start.format(fullDate)
         else "${start.format(shortDate)} bis ${end.minusDays(1).format(shortDate)}"
-}
-
-fun agendaRange(input: String, today: LocalDate): AgendaRange? {
-    val question = input.lowercase(german)
-    if (Regex("^\\s*(was (heißt|bedeutet|ist)|erkläre|übersetze|wann)\\b").containsMatchIn(question)) return null
-    if (!Regex("\\b(kalender|termine?|agenda)\\b|was (habe ich|steht).*\\b(an|heute|morgen|übermorgen|woche)\\b").containsMatchIn(question)) return null
-    val date = Regex("\\b\\d{4}-\\d{2}-\\d{2}\\b").find(question)?.value?.let(LocalDate::parse)
-        ?: when {
-            Regex("\\bübermorgen\\b").containsMatchIn(question) -> today.plusDays(2)
-            Regex("\\bmorgen\\b").containsMatchIn(question) -> today.plusDays(1)
-            Regex("\\bheute\\b").containsMatchIn(question) -> today
-            else -> null
-        }
-    if (date != null) return AgendaRange(date, date.plusDays(1))
-    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    if ("nächste woche" in question) return AgendaRange(monday.plusWeeks(1), monday.plusWeeks(2))
-    if ("diese woche" in question) return AgendaRange(monday, monday.plusWeeks(1))
-    return AgendaRange(today, today.plusWeeks(1))
 }

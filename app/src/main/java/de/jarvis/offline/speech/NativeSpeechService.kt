@@ -16,6 +16,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.sync.Semaphore
 
 private const val RECOGNIZE = 1
 private const val SPEAK = 2
@@ -29,8 +30,9 @@ private const val PLAY_PART = 9
 private const val FINISH_PLAYBACK = 10
 private const val PART_PLAYED = 11
 private const val RECORDING_LEVEL = 12
+private const val RECORDING_CHUNK = 13
 
-internal class PlaybackInterrupted(val unplayed: String?,cause: Exception) :
+internal class PlaybackInterrupted(val unplayed: List<String>,cause: Exception) :
     IllegalStateException(cause.message,cause)
 
 /** JNI speech runs in a private process so a native abort leaves the chat and its draft intact. */
@@ -39,12 +41,20 @@ class NativeSpeechService : Service() {
     private val deviceSpeech = DeviceSpeech(this)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
-    private var playback: Channel<String>? = null
+    private var playback: Channel<PlaybackSegment>? = null
+    private var voiceTurn: VoiceTurnInput? = null
     private val endpoint = Messenger(Handler(Looper.getMainLooper()) { message ->
         when (message.what) {
             RECOGNIZE, SPEAK, ANDROID_RECOGNIZE, ANDROID_SPEAK -> start(message)
-            FINISH_RECORDING -> { speech.stopRecording(); deviceSpeech.finishRecognition() }
-            PLAY_PART -> message.data.getString("text")?.let { playback?.trySend(it) }
+            FINISH_RECORDING -> {
+                voiceTurn?.requestFinish()
+                speech.stopRecording()
+                deviceSpeech.finishRecognition()
+            }
+            PLAY_PART -> message.data.getString("text")?.let { text ->
+                val accepted = playback?.trySend(PlaybackSegment(message.arg1, text))
+                if (accepted?.isFailure != false) respond(message.replyTo, FAILURE, "Die Sprachwarteschlange wurde unterbrochen.")
+            }
             FINISH_PLAYBACK -> playback?.close()
             CANCEL -> stop()
             else -> return@Handler false
@@ -62,13 +72,18 @@ class NativeSpeechService : Service() {
         val root = message.data.getString("root").orEmpty()
         val input = message.data.getString("input").orEmpty()
         val language = message.data.getString("language").orEmpty()
-        val handsFree = message.data.getBoolean("handsFree")
-        if(operation==RECOGNIZE) speech.prepareRecording()
+        val continuous = message.data.getBoolean("continuous")
+        val turn = if (continuous && (operation == RECOGNIZE || operation == ANDROID_RECOGNIZE)) VoiceTurnInput() else null
+        voiceTurn = turn
         if(operation==SPEAK) speech.prepareSpeaking()
-        val parts = if(operation==SPEAK || operation==ANDROID_SPEAK) Channel<String>(1) else null
+        val parts = when (operation) {
+            SPEAK -> Channel<PlaybackSegment>(PIPER_PARTS_IN_FLIGHT)
+            ANDROID_SPEAK -> Channel<PlaybackSegment>(1)
+            else -> null
+        }
         playback=parts
         job = scope.launch {
-            val played = { respond(client,PART_PLAYED,"") }
+            val played = { index: Int -> respond(client, PART_PLAYED, "", index = index) }
             var lastLevelAt = 0L
             val level: (Float) -> Unit = { value ->
                 val now = SystemClock.elapsedRealtime()
@@ -79,9 +94,14 @@ class NativeSpeechService : Service() {
             }
             try {
                 val text = when(operation) {
-                    ANDROID_RECOGNIZE -> deviceSpeech.recognize(language, level) { isActive }
+                    ANDROID_RECOGNIZE -> recognizeTurn(turn, client) {
+                        deviceSpeech.recognize(language, level) { isActive }
+                    }
                     ANDROID_SPEAK -> { deviceSpeech.speak(checkNotNull(parts),language,root,played); "" }
-                    RECOGNIZE -> withContext(Dispatchers.IO) { speech.recordAndRecognize(root, input, handsFree, level) }
+                    RECOGNIZE -> recognizeTurn(turn, client) {
+                        speech.prepareRecording()
+                        withContext(Dispatchers.IO) { speech.recordAndRecognize(root, input, continuous, level) }
+                    }
                     else -> withContext(Dispatchers.IO) { speech.speak(checkNotNull(parts),root,played); "" }
                 }
                 respond(client,SUCCESS,text)
@@ -97,13 +117,31 @@ class NativeSpeechService : Service() {
                 respond(client,FAILURE,detail ?: "Lokaler Sprachfehler.")
             } finally {
                 parts?.cancel()
+                voiceTurn = null
             }
         }
     }
 
-    private fun respond(client: Messenger, code: Int, text: String, extra: Bundle.() -> Unit = {}) {
+    private suspend fun recognizeTurn(
+        turn: VoiceTurnInput?,
+        client: Messenger,
+        recognizeChunk: suspend () -> String
+    ): String {
+        if (turn == null) return recognizeChunk()
+        while (!turn.finishRequested) {
+            val chunk = recognizeChunk()
+            turn.append(chunk)
+            if (chunk.isNotBlank()) respond(client, RECORDING_CHUNK, chunk)
+            if (!turn.finishRequested) delay(if (chunk.isBlank()) 300L else 100L)
+        }
+        return turn.textToSend().orEmpty()
+    }
+
+    private fun respond(client: Messenger?, code: Int, text: String, index: Int = 0, extra: Bundle.() -> Unit = {}) {
+        if (client == null) return
         try {
             client.send(Message.obtain(null, code).apply {
+                arg1 = index
                 data = Bundle().apply {
                     putString("text", text)
                     extra()
@@ -132,18 +170,27 @@ internal class NativeSpeechClient(private val context: Context) {
     suspend fun recognize(
         root: String,
         language: String,
-        handsFree: Boolean = false,
+        continuous: Boolean = false,
         level: (Float) -> Unit = {},
+        chunk: (String) -> Unit = {},
         active: () -> Boolean
-    ): String = run(RECOGNIZE, root, language, active = active, handsFree = handsFree, level = level)
+    ): String = run(RECOGNIZE, root, language, active = active, continuous = continuous, level = level, chunk = chunk)
 
     suspend fun recognizeOnAndroid(
         language: String,
+        continuous: Boolean = false,
         level: (Float) -> Unit = {},
+        chunk: (String) -> Unit = {},
         active: () -> Boolean
-    ): String = run(ANDROID_RECOGNIZE, "", "", language, active, level = level)
+    ): String = run(ANDROID_RECOGNIZE, "", "", language, active, continuous = continuous, level = level, chunk = chunk)
 
-    suspend fun play(parts: ReceiveChannel<String>,piperRoot: String?, language: String, voice: String, first: String? = null) {
+    suspend fun play(
+        parts: ReceiveChannel<String>,
+        piperRoot: String?,
+        language: String,
+        voice: String,
+        first: List<String> = emptyList()
+    ) {
         val operation = if(piperRoot==null) ANDROID_SPEAK else SPEAK
         run(operation,piperRoot ?: voice,"",language,parts=parts,first=first)
     }
@@ -152,8 +199,8 @@ internal class NativeSpeechClient(private val context: Context) {
     fun cancelRecording() { recognition?.cancel() }
 
     private suspend fun run(operation: Int, root: String, input: String, language: String = "", active: () -> Boolean = { true },
-                            parts: ReceiveChannel<String>? = null, first: String? = null,
-                            handsFree: Boolean = false, level: (Float) -> Unit = {}): String =
+                            parts: ReceiveChannel<String>? = null, first: List<String> = emptyList(),
+                            continuous: Boolean = false, level: (Float) -> Unit = {}, chunk: (String) -> Unit = {}): String =
         withContext(Dispatchers.Main.immediate) {
             val result = CompletableDeferred<String>()
             val connected = CompletableDeferred<Unit>()
@@ -161,12 +208,15 @@ internal class NativeSpeechClient(private val context: Context) {
             var worker: Messenger? = null
             var finishedBeforeStart = false
             var producer: Job? = null
-            var pending: String? = first
-            var acknowledged: CompletableDeferred<Unit>? = null
+            val pending = linkedMapOf<Int, String>()
+            val free = Semaphore(if (operation == SPEAK) PIPER_PARTS_IN_FLIGHT else 1)
+            var nextFirst = 0
+            var nextIndex = 0
             val reply = Messenger(Handler(Looper.getMainLooper()) { message ->
                 val text = message.data.getString("text").orEmpty()
                 when(message.what) {
-                    PART_PLAYED -> { pending=null; acknowledged?.complete(Unit) }
+                    PART_PLAYED -> if (pending.remove(message.arg1) != null) free.release()
+                    RECORDING_CHUNK -> if (!result.isCompleted) chunk(text)
                     RECORDING_LEVEL -> if (!result.isCompleted) {
                         val value = message.data.getFloat("level")
                         if (value.isFinite()) level(value.coerceIn(0f, 1f))
@@ -197,24 +247,28 @@ internal class NativeSpeechClient(private val context: Context) {
                                 putString("root", root)
                                 putString("input", input)
                                 putString("language", language)
-                                putBoolean("handsFree", handsFree)
+                                putBoolean("continuous", continuous)
                             }
                         })
                         if(parts!=null) producer=launch {
-                            suspend fun playPart(text: String) {
-                                pending=text
-                                val ack=CompletableDeferred<Unit>()
-                                acknowledged=ack
-                                endpoint.send(Message.obtain(null,PLAY_PART).apply {
-                                    data=Bundle().apply { putString("text",text) }
-                                })
-                                withTimeoutOrNull(120_000L) { ack.await() }
-                                    ?: error("Die Sprachausgabe hat für diesen Abschnitt nicht reagiert.")
-                            }
                             try {
-                                if(first!=null) playPart(first)
-                                for(part in parts) playPart(part)
-                                endpoint.send(Message.obtain(null,FINISH_PLAYBACK))
+                                while (true) {
+                                    withTimeoutOrNull(120_000L) { free.acquire() }
+                                        ?: error("Die Sprachausgabe hat für diesen Abschnitt nicht reagiert.")
+                                    val text = if (nextFirst < first.size) first[nextFirst++]
+                                        else parts.receiveCatching().getOrNull()
+                                    if (text == null) break
+                                    val index = nextIndex++
+                                    pending[index] = text
+                                    endpoint.send(Message.obtain(null, PLAY_PART).apply {
+                                        arg1 = index
+                                        replyTo = reply
+                                        data = Bundle().apply { putString("text", text) }
+                                    })
+                                }
+                                endpoint.send(Message.obtain(null, FINISH_PLAYBACK))
+                                withTimeoutOrNull(120_000L) { result.join() }
+                                    ?: error("Die Sprachausgabe wurde nicht beendet.")
                             } catch (_: RemoteException) {
                                 disconnected()
                             } catch (e: CancellationException) {
@@ -247,7 +301,7 @@ internal class NativeSpeechClient(private val context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if(parts!=null) throw PlaybackInterrupted(pending,e)
+                if(parts!=null) throw PlaybackInterrupted(pending.values.toList() + first.drop(nextFirst), e)
                 throw e
             } finally {
                 producer?.cancel()

@@ -4,6 +4,17 @@ Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp
 
 Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
+## JARVIS Assistent 0.1.7
+
+[ARM64-APK herunterladen](downloads/JARVIS-0.1.7-assistent-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.7-assistent.txt)
+
+Die APK lässt sich direkt über **JARVIS Assistent 0.1.6** installieren. Android übernimmt dabei Chats, lokale Daten, Einstellungen und importierte Modelle.
+
+- Kalenderfragen wie „Was muss ich bis Montag alles vorbereiten?“ zeigen die passenden Termine bis einschließlich Montag und offene Aufgaben mit Frist im Zeitraum. JARVIS erstellt diese Antwort direkt aus den lokalen Daten. Konkrete Aufgaben aus gesprochenen Sätzen landen in der Aufgabenliste. Erinnerungen brauchen einen eindeutigen Zeitpunkt.
+- JARVIS ordnet erkannte Begriffsfragen dem passenden Begriff zu und speichert eine kurze Definition. Lernkarten entstehen im Chat auf ausdrücklichen Wunsch. Die bisherige Sammlung lässt sich weiter unter **Lernen** bearbeiten.
+- Im Sprachmodus sammelt die App erkannte Abschnitte über Sprechpausen hinweg. Die Nachricht wird durch Tippen auf **Aufnahme senden** abgeschickt. Piper bereitet weitere Abschnitte bereits während der Wiedergabe vor.
+- Das Modell erhält einen begrenzten Gesprächsausschnitt und verarbeitet kürzere Eingaben im Schnellmodus. **Optionen** zeigt die Zeit für Modellstart, Eingabeverarbeitung und den ersten sichtbaren Text an.
+
 ## JARVIS Assistent 0.1.6
 
 [ARM64-APK herunterladen](downloads/JARVIS-0.1.6-assistent-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.6-assistent.txt)

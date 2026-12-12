@@ -43,6 +43,12 @@ private val fields = listOf(
             "i study)\\s+(.+)"
     ),
     ProfileField(
+        "Semester",
+        "(?:in welchem semester bin ich|welches semester habe ich|in welchem semester ich bin)",
+        "(?:fach)?semester",
+        "^(?:ich bin|du bist)(?: momentan| gerade| aktuell)? im (.{1,55} semester)$"
+    ),
+    ProfileField(
         "Name",
         "(?:wie heiße ich|wie ich heiße|was ist mein name|kennst du meinen namen|what is my name)",
         "name|mein name|vorname",
@@ -97,6 +103,17 @@ private val memoryQuestionPrefix = Regex(
 )
 private val memoryQuestionSuffix = Regex("(?i)\\s+(?:laut (?:deinem )?gedächtnis|aus (?:deinem )?gedächtnis)$")
 private val rememberedKindsForTerms = setOf("begriff", "begriffe")
+private val saveFactSuffix = Regex(
+    "(?i)(?:[.!?,]\\s*|\\s+)(?:und )?(?:bitte )?(?:speicher(?:e|s|'s)?|merk(?:e)?)\\b[^.!?]{0,100}\\b(?:gedächtnis|ab|dir)\\b[^.!?]*[.!?]?$"
+)
+private val fieldConjunction = Regex(
+    "(?i)(?:,\\s*|\\s+und\\s+)(?=(?:ich )?(?:studiere|wohne|lebe|arbeite)\\s|(?:ich )?bin(?: aktuell| momentan| gerade)? im \\S+ semester\\b)"
+)
+
+internal fun personalClauses(text: String): List<String> =
+    fieldConjunction.split(saveFactSuffix.replace(text.trim(), "")).mapIndexed { index, clause ->
+        if (index == 0 || clause.startsWith("ich ",true)) clause.trim() else "Ich ${clause.trim()}"
+    }
 
 private fun cleanMemoryText(text: String): String = text
     .trim()
@@ -137,7 +154,8 @@ internal fun memoryReply(input: String, memories: List<Memory>): String? {
         .filter { it.kind.lowercase(Locale.ROOT) !in rememberedKindsForTerms }
         .sortedByDescending { it.id }
         .mapNotNull { memory ->
-            memory.text.lineSequence().mapNotNull { profileValue(field, it) }.firstOrNull()
+            memory.text.lineSequence().flatMap { personalClauses(it).asSequence() }
+                .mapNotNull { profileValue(field, it) }.firstOrNull()
                 ?: profileValue(field, "${memory.kind}: ${memory.text}")
         }.firstOrNull()
     return if (value == null) "Zu „${field.label}“ steht noch kein passender Eintrag in deinem Gedächtnis."

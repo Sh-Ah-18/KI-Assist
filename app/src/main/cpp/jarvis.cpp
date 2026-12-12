@@ -2,12 +2,14 @@
 #include <llama.h>
 #include <chat.h>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
 #include <stdexcept>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 static std::atomic<bool> cancelled{false};
 struct Session {
@@ -55,6 +57,15 @@ extern "C" JNIEXPORT jlong JNICALL Java_de_jarvis_offline_inference_NativeBridge
 extern "C" JNIEXPORT void JNICALL Java_de_jarvis_offline_inference_NativeBridge_cancel(JNIEnv*,jobject) { cancelled=true; }
 extern "C" JNIEXPORT void JNICALL Java_de_jarvis_offline_inference_NativeBridge_resetCancel(JNIEnv*,jobject) { cancelled=false; }
 extern "C" JNIEXPORT void JNICALL Java_de_jarvis_offline_inference_NativeBridge_unload(JNIEnv*,jobject,jlong h) { delete reinterpret_cast<Session*>(h); }
+extern "C" JNIEXPORT void JNICALL Java_de_jarvis_offline_inference_NativeBridge_setThreads(
+    JNIEnv *e, jobject, jlong h, jint threads) {
+    auto *session = reinterpret_cast<Session *>(h);
+    if (!session || threads < 1) {
+        error(e, "Die Inferenz-Threads konnten nicht eingestellt werden.");
+        return;
+    }
+    llama_set_n_threads(session->ctx, threads, threads);
+}
 
 namespace {
 enum class GenerationEnd : jint {
@@ -82,7 +93,7 @@ std::vector<llama_token> tokenize(Session &session, const common_chat_templates_
     return tokens;
 }
 
-bool drop_oldest_turn(common_chat_templates_inputs &input) {
+bool drop_oldest_turn(common_chat_templates_inputs &input, bool keep_previous_turn = false) {
     auto &messages = input.messages;
     const auto first_user = std::find_if(messages.begin(), messages.end(),
         [](const common_chat_msg &message) { return message.role == "user"; });
@@ -90,19 +101,55 @@ bool drop_oldest_turn(common_chat_templates_inputs &input) {
     const auto next_user = std::find_if(first_user + 1, messages.end(),
         [](const common_chat_msg &message) { return message.role == "user"; });
     if (next_user == messages.end()) return false;
+    if (keep_previous_turn && std::none_of(next_user + 1, messages.end(),
+        [](const common_chat_msg &message) { return message.role == "user"; })) return false;
 
     // Preserve the system prompt and the current request. Older messages
     // are removed as complete turns so chat-template roles stay aligned.
     messages.erase(first_user, next_user);
     return true;
 }
+
+int shared_prefix(const Session &session, const std::vector<llama_token> &tokens) {
+    // At least the final prompt token is decoded again to obtain fresh logits.
+    return static_cast<int>(std::mismatch(tokens.begin(), tokens.end() - 1,
+        session.cached.begin(), session.cached.end()).first - tokens.begin());
+}
+
+void reduce_uncached_prompt(Session &session, common_chat_templates_inputs &input,
+                            std::vector<llama_token> &tokens) {
+    const int prompt_target = static_cast<int>(llama_n_batch(session.ctx));
+    const bool may_need_full_reset =
+        llama_model_is_recurrent(session.model) || llama_model_is_hybrid(session.model);
+    auto estimated_work = [&](const std::vector<llama_token> &candidate) {
+        const int prefix = shared_prefix(session, candidate);
+        const bool prefix_reusable = !may_need_full_reset || prefix == static_cast<int>(session.cached.size());
+        return static_cast<int>(candidate.size()) - (prefix_reusable ? prefix : 0);
+    };
+
+    // Preserve the longest history within a single prefill batch when
+    // possible. Never discard an older turn if doing so would cost more
+    // decoding by breaking the already computed prefix. Keep the nearest
+    // exchange so follow-up questions and "Fortsetzen" still have an answer
+    // to refer to even when that exchange takes more than one batch.
+    int best_work = estimated_work(tokens);
+    while (best_work > prompt_target && !cancelled && drop_oldest_turn(input, true)) {
+        auto shorter = tokenize(session, input);
+        const int work = estimated_work(shorter);
+        if (work < best_work) {
+            tokens = std::move(shorter);
+            best_work = work;
+        }
+    }
+}
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_de_jarvis_offline_inference_NativeBridge_generate(
     JNIEnv *e, jobject, jlong h, jobjectArray roles, jobjectArray texts, jfloat temperature,
-    jint requested_limit, jobject callback) {
+    jint requested_limit, jboolean fast_prompt, jintArray prompt_stats, jobject callback) {
     auto *s = reinterpret_cast<Session *>(h);
     try {
+        const auto prompt_start = std::chrono::steady_clock::now();
         if (!s) throw std::runtime_error("Kein Modell geladen");
         if (requested_limit < 1) throw std::runtime_error("Ungültiges Antwortlimit");
 
@@ -127,6 +174,7 @@ extern "C" JNIEXPORT jint JNICALL Java_de_jarvis_offline_inference_NativeBridge_
                !cancelled && drop_oldest_turn(input)) {
             tokens = tokenize(*s, input);
         }
+        if (fast_prompt) reduce_uncached_prompt(*s, input, tokens);
         if (cancelled) return static_cast<jint>(GenerationEnd::cancelled);
 
         const int prompt_tokens = static_cast<int>(tokens.size());
@@ -136,9 +184,7 @@ extern "C" JNIEXPORT jint JNICALL Java_de_jarvis_offline_inference_NativeBridge_
         }
 
         auto memory = llama_get_memory(s->ctx);
-        // Always evaluate at least the last prompt token to obtain fresh logits.
-        const auto reusable = std::mismatch(tokens.begin(), tokens.end() - 1, s->cached.begin(), s->cached.end());
-        int prefix = static_cast<int>(reusable.first - tokens.begin());
+        int prefix = shared_prefix(*s, tokens);
         if (prefix == 0 || (prefix < static_cast<int>(s->cached.size()) && !llama_memory_seq_rm(memory, 0, prefix, -1))) {
             // Recurrent/hybrid contexts can reject a partial rollback.
             llama_memory_clear(memory, true);
@@ -156,6 +202,12 @@ extern "C" JNIEXPORT jint JNICALL Java_de_jarvis_offline_inference_NativeBridge_
             s->cached.insert(s->cached.end(), tokens.begin() + i, tokens.begin() + i + count);
         }
         if (cancelled) return static_cast<jint>(GenerationEnd::cancelled);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - prompt_start).count();
+        const jint stats[] = { prompt_tokens, prefix,
+            static_cast<jint>(std::min<int64_t>(elapsed, std::numeric_limits<jint>::max())) };
+        e->SetIntArrayRegion(prompt_stats, 0, 3, stats);
+        if (e->ExceptionCheck()) return static_cast<jint>(GenerationEnd::callback_stopped);
 
         auto *vocab = llama_model_get_vocab(s->model);
         using Sampler = std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)>;

@@ -13,6 +13,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
@@ -21,6 +22,7 @@ internal class DeviceSpeech(private val context: Context) {
     // Android speech services are created, controlled and released on the main thread.
     private var recognition: SpeechRecognizer? = null
     private var recognitionResult: CompletableDeferred<String>? = null
+    private var recognitionFinish: CompletableDeferred<Unit>? = null
 
     suspend fun recognize(language: String, level: (Float) -> Unit, active: () -> Boolean): String = withContext(Dispatchers.Main.immediate) {
         if (!active()) return@withContext ""
@@ -32,8 +34,10 @@ internal class DeviceSpeech(private val context: Context) {
         }
         val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         val result = CompletableDeferred<String>()
+        val finish = CompletableDeferred<Unit>()
         recognition = recognizer
         recognitionResult = result
+        recognitionFinish = finish
         var partial = ""
         var lastActivity = SystemClock.elapsedRealtime()
         try {
@@ -44,7 +48,9 @@ internal class DeviceSpeech(private val context: Context) {
                 }
 
                 override fun onError(error: Int) {
-                    if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        (finish.isCompleted && error == SpeechRecognizer.ERROR_CLIENT)
+                    ) {
                         result.complete(partial)
                         return
                     }
@@ -90,21 +96,32 @@ internal class DeviceSpeech(private val context: Context) {
                 val remaining = idleLimit - (SystemClock.elapsedRealtime() - lastActivity)
                 if (remaining <= 0L) {
                     recognizer.stopListening()
-                    return@withContext withTimeoutOrNull(2_000L) { result.await() } ?: partial
+                    break
                 }
-                val transcript = withTimeoutOrNull(remaining) { result.await() }
+                val transcript = withTimeoutOrNull(remaining) {
+                    select<String?> {
+                        result.onAwait { it }
+                        finish.onAwait { null }
+                    }
+                }
                 if (transcript != null) return@withContext transcript
+                if (finish.isCompleted) break
             }
-            result.await()
+            withTimeoutOrNull(2_000L) { result.await() } ?: partial
         } finally {
             level(0f)
             recognition = null
             recognitionResult = null
+            recognitionFinish = null
             recognizer.destroy()
         }
     }
 
-    fun finishRecognition() { recognition?.stopListening() }
+    fun finishRecognition() {
+        val recognizer = recognition ?: return
+        recognitionFinish?.complete(Unit)
+        recognizer.stopListening()
+    }
 
     fun cancel() {
         recognitionResult?.cancel()
@@ -115,7 +132,7 @@ internal class DeviceSpeech(private val context: Context) {
         offlineVoices(tts, language).map { it.name }.sorted()
     }
 
-    suspend fun speak(parts: kotlinx.coroutines.channels.ReceiveChannel<String>, language: String, voice: String, played: () -> Unit) =
+    suspend fun speak(parts: kotlinx.coroutines.channels.ReceiveChannel<PlaybackSegment>, language: String, voice: String, played: (Int) -> Unit) =
         withTts { tts ->
             val voices = offlineVoices(tts, language)
             val selected = if(voice.isBlank()) {
@@ -130,7 +147,7 @@ internal class DeviceSpeech(private val context: Context) {
             var utterance=0
             try {
                 for(part in parts) {
-                    val chunks=splitForPlayback(part,TextToSpeech.getMaxSpeechInputLength())
+                    val chunks=splitForPlayback(part.text,TextToSpeech.getMaxSpeechInputLength())
                     val finished=CompletableDeferred<Boolean>()
                     val lastId=(utterance+chunks.size-1).toString()
                     tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -150,7 +167,7 @@ internal class DeviceSpeech(private val context: Context) {
                     if(chunks.isNotEmpty()) check(withTimeoutOrNull(120_000L) { finished.await() }==true) {
                         "Android-Sprachausgabe unterbrochen."
                     }
-                    played()
+                    played(part.index)
                 }
             } finally { tts.stop() }
         }
