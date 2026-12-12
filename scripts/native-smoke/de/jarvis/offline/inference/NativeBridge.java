@@ -7,7 +7,7 @@ public class NativeBridge {
     native void unload(long handle);
     native void cancel();
     native void resetCancel();
-    native void generate(long handle,String[] roles,String[] texts,float temp,int limit,TokenCallback callback);
+    native int generate(long handle,String[] roles,String[] texts,float temp,int limit,TokenCallback callback);
     public interface TokenCallback { boolean onBytes(byte[] bytes); }
     public static void main(String[] args) throws Exception {
         NativeBridge bridge=new NativeBridge();
@@ -23,9 +23,19 @@ public class NativeBridge {
             if(answer.isBlank()) throw new AssertionError("No tokens generated");
             System.out.println("REAL JNI INFERENCE: "+answer);
             bridge.resetCancel();int[] calls={0};
-            bridge.generate(h,new String[]{"user"},new String[]{"Count from one to one hundred."},0.7f,256,(b)->{calls[0]++;bridge.cancel();return true;});
+            int cancelled = bridge.generate(h,new String[]{"user"},new String[]{"Count from one to one hundred."},0.7f,256,(b)->{calls[0]++;bridge.cancel();return true;});
+            if(cancelled!=2) throw new AssertionError("Wrong cancellation status: "+cancelled);
             if(calls[0]!=1) throw new AssertionError("Cancellation did not stop after first token: "+calls[0]);
-            System.out.println("PASS: missing model, UTF-8 prompt, model template, streaming, cancellation, context reset");
+            bridge.resetCancel();
+            out.reset();
+            int limited = bridge.generate(
+                h,
+                new String[]{"system","user","assistant","user"},
+                new String[]{"Answer briefly.","Long conversation. ".repeat(1200),"OK.","Name a color."},
+                0f,1,(b)->{out.write(b,0,b.length);return true;}
+            );
+            if(limited!=1 || out.size()==0) throw new AssertionError("Expected text and limit status after trimming old history");
+            System.out.println("PASS: missing model, UTF-8 prompt, model template, streaming, cancellation, context reset, history trimming and token limit");
         } finally { bridge.unload(h); }
     }
 }

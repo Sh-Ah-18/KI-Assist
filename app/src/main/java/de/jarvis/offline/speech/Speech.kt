@@ -4,6 +4,7 @@ import android.media.*
 import com.k2fsa.sherpa.onnx.*
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 class Speech {
     private val recording=AtomicBoolean(false)
@@ -13,7 +14,7 @@ class Speech {
     fun stopRecording() { recording.set(false) }
     fun stopSpeaking() { speaking.set(false) }
     @Suppress("MissingPermission")
-    fun recordAndRecognize(root: String, language: String): String {
+    fun recordAndRecognize(root: String, language: String, handsFree: Boolean, level: (Float) -> Unit): String {
         val base=File(root); require(base.isDirectory) { "Zuerst ein lokales Whisper-Sprachpaket importieren" }
         val encoder=base.walkTopDown().first { it.name=="encoder.int8.onnx" }
         val dir=encoder.parentFile!!
@@ -26,19 +27,42 @@ class Speech {
             val audio=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,min*2)
             try {
                 check(audio.state==AudioRecord.STATE_INITIALIZED) { "Mikrofon nicht verfügbar" }
-                val samples=FloatArray(16000*45); val buffer=ShortArray(1600); var offset=0
-                if(!recording.get()) return ""
-                audio.startRecording()
-                while(recording.get() && offset<samples.size) {
-                    val n=audio.read(buffer,0,minOf(buffer.size,samples.size-offset))
-                    check(n>=0) { "Audioaufnahme fehlgeschlagen" }
-                    for(i in 0 until n) samples[offset++]=buffer[i]/32768f
+                val samples = FloatArray(16_000 * 45)
+                val buffer = ShortArray(1600)
+                val pause = if (handsFree) VoicePauseDetector(16_000) else null
+                var offset = 0
+                try {
+                    if (!recording.get()) return ""
+                    audio.startRecording()
+                    while (recording.get() && offset < samples.size) {
+                        val count = audio.read(buffer, 0, minOf(buffer.size, samples.size - offset))
+                        check(count >= 0) { "Audioaufnahme fehlgeschlagen" }
+                        if (count == 0) continue
+                        var energy = 0f
+                        for (i in 0 until count) {
+                            val sample = buffer[i] / 32768f
+                            samples[offset++] = sample
+                            energy += sample * sample
+                        }
+                        val rms = sqrt(energy / count)
+                        level((rms * 8).coerceIn(0f, 1f))
+                        if (pause?.accept(rms, count) == true) break
+                    }
+                    audio.stop()
+                    level(0f)
+                    if (offset < 1600 || (pause != null && !pause.heardSpeech)) return ""
+                    val stream = recognizer.createStream()
+                    try {
+                        stream.acceptWaveform(samples.copyOf(offset), 16_000)
+                        recognizer.decode(stream)
+                        return recognizer.getResult(stream).text
+                    } finally {
+                        stream.release()
+                    }
+                } finally {
+                    samples.fill(0f)
+                    buffer.fill(0)
                 }
-                audio.stop()
-                if(offset<1600) return ""
-                val stream=recognizer.createStream()
-                try { stream.acceptWaveform(samples.copyOf(offset),16000); recognizer.decode(stream); return recognizer.getResult(stream).text }
-                finally { stream.release(); samples.fill(0f); buffer.fill(0) }
             } finally { recording.set(false); audio.release() }
         } finally { recognizer.release() }
     }
@@ -62,7 +86,7 @@ class Speech {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(maxOf(minimum,rate/2))
+                .setBufferSizeInBytes(piperPcmBufferBytes(minimum, rate))
                 .setTransferMode(AudioTrack.MODE_STREAM).build()
             try {
                 check(output.state==AudioTrack.STATE_INITIALIZED) { "Piper-Audioausgabe konnte nicht starten." }
@@ -87,7 +111,13 @@ class Speech {
                         System.nanoTime()<deadline) kotlinx.coroutines.delay(20)
                     played()
                 }
-            } finally { try { output.stop() } finally { output.release() } }
+            } finally {
+                try {
+                    if (output.playState == AudioTrack.PLAYSTATE_PLAYING) output.stop()
+                } finally {
+                    output.release()
+                }
+            }
         } finally { speaking.set(false); tts.release() }
     }
 }

@@ -6,6 +6,7 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.Logger
 import net.zetetic.database.NoopTarget
 import de.jarvis.offline.domain.*
+import java.io.InputStream
 import java.time.*
 import org.json.*
 
@@ -83,11 +84,13 @@ class Repository(val context: Context) : java.io.Closeable {
         else db.execSQL("UPDATE memories SET text=?,kind=? WHERE id=?",arrayOf<Any?>(text,kind,id))
     }
     @Synchronized internal fun rememberIfNew(text: String, source: Long?, kind: String, topic: String? = null): Boolean {
-        val key = entryKey(text)
+        val fact = kind.equals("Fakt",true)
+        val key = entryKey(if(fact) compactFact(text) else text)
         val topicKey = topic?.let(::entryKey)
         if(memories().any {
-            it.kind.equals(kind,true) && (entryKey(it.text)==key ||
-                (topicKey!=null && entryKey(it.text.substringBefore(':'))==topicKey))
+            val sameKind = it.kind.equals(kind,true) || (kind.equals("Begriff",true) && it.kind.equals("Begriffe",true))
+            sameKind && (entryKey(if(fact) compactFact(it.text) else it.text)==key ||
+                (topicKey!=null && entryKey(savedTerm(it.text)?.topic ?: it.text.substringBefore(':'))==topicKey))
         }) return false
         saveMemory(text,source,kind)
         return true
@@ -190,9 +193,82 @@ class Repository(val context: Context) : java.io.Closeable {
             root.put("tasks",JSONArray(tasks().map { JSONObject().put("title",it.title).put("local",it.local).put("zone",it.zone).put("repeat",it.repeat).put("done",it.done).put("category",it.category) }))
             root.put("calendar",JSONArray(calendar().map { JSONObject().put("title",it.title).put("start",it.start.toString()).put("end",it.end.toString()).put("allDay",it.allDay) }))
             root.put("cards",JSONArray(cards().map { JSONObject().put("question",it.question).put("answer",it.answer).put("due",it.due).put("stage",it.stage) }))
-            root.put("chunks", db.rawQuery("SELECT title,page,text FROM chunks",null).use { c -> JSONArray().apply { while(c.moveToNext()) put(JSONObject().put("title",c.getString(0)).put("page",if(c.isNull(1)) JSONObject.NULL else c.getInt(1)).put("text",c.getString(2))) } })
+            root.put("chunks", db.rawQuery("SELECT title,page,text,document FROM chunks ORDER BY rowid",null).use { c -> JSONArray().apply { while(c.moveToNext()) put(JSONObject().put("title",c.getString(0)).put("page",if(c.isNull(1)) JSONObject.NULL else c.getInt(1)).put("text",c.getString(2)).put("document",c.getLong(3))) } })
         }
         return root.toString(2)
+    }
+    @Synchronized fun restoreBackup(input: InputStream, now: Instant = Instant.now()): BackupRestoreResult {
+        val backup = readBackup(input)
+        val marker = "backup.imported.${backup.fingerprint}"
+        if(setting(marker,"").isNotEmpty()) return BackupRestoreResult(alreadyImported=true)
+
+        db.beginTransaction()
+        try {
+            val messagesByOriginalId = mutableMapOf<Long,Long>()
+            for(chat in backup.conversations.asReversed()) {
+                val conversation = newConversation(chat.title)
+                for(message in chat.messages) {
+                    val id = db.insertOrThrow("messages",null,ContentValues().apply {
+                        put("conversation",conversation); put("role",message.role); put("text",message.text); put("time",message.time)
+                    })
+                    messagesByOriginalId[message.id]=id
+                    db.execSQL("INSERT INTO archive(text,mid) VALUES(?,?)",arrayOf<Any?>(message.text,id))
+                }
+            }
+
+            val memoryKeys = memories().map { it.kind to it.text }.toHashSet()
+            val memoryCount = backup.memories.asReversed().count { memory ->
+                if(!memoryKeys.add(memory.kind to memory.text)) return@count false
+                saveMemory(memory.text,memory.source?.let(messagesByOriginalId::get),memory.kind)
+                true
+            }
+
+            val reminderIds = linkedSetOf<Long>()
+            val knownTasks = tasks().map { it.copy(id=0) }.toHashSet()
+            val taskCount = backup.tasks.count { task ->
+                if(!knownTasks.add(task)) return@count false
+                val id = db.insertOrThrow("tasks",null,ContentValues().apply {
+                    put("title",task.title); put("local",task.local); put("zone",task.zone); put("repeat",task.repeat)
+                    put("done",if(task.done) 1 else 0); put("category",task.category)
+                })
+                if(!task.done && task.local.isNotBlank()) {
+                    val at = LocalDateTime.parse(task.local).atZone(ZoneId.of(task.zone)).toInstant()
+                    if(task.repeat=="none" && !at.isAfter(now)) setting("fired.$id",task.local,true)
+                    else reminderIds.add(id)
+                }
+                true
+            }
+
+            val knownCards = cards().map { it.question to it.answer }.toHashSet()
+            val cardCount = backup.cards.count { card ->
+                if(!knownCards.add(card.question to card.answer)) return@count false
+                db.execSQL("INSERT INTO cards(question,answer,due,stage) VALUES(?,?,?,?)",arrayOf<Any?>(card.question,card.answer,card.due,card.stage))
+                true
+            }
+
+            val knownEvents = calendar().toHashSet()
+            val eventCount = backup.calendar.count { event ->
+                if(!knownEvents.add(event)) return@count false
+                db.execSQL("INSERT INTO calendar_events(title,start,end,all_day) VALUES(?,?,?,?)",
+                    arrayOf<Any?>(event.title,event.start.toEpochMilli(),event.end.toEpochMilli(),if(event.allDay) 1 else 0))
+                true
+            }
+
+            // Legacy exports carry only the title. Newer exports include the source document ID.
+            val documents = backup.chunks.groupBy { it.document to it.title }
+            for((key,chunks) in documents) {
+                val title = key.second
+                val id = db.insertOrThrow("documents",null,ContentValues().apply { put("title",title) })
+                for(chunk in chunks) {
+                    db.execSQL("INSERT INTO chunks(text,title,page,document) VALUES(?,?,?,?)",arrayOf<Any?>(chunk.text,title,chunk.page,id))
+                }
+            }
+
+            setting(marker,"true",true)
+            db.setTransactionSuccessful()
+            return BackupRestoreResult(backup.conversations.size,memoryCount,taskCount,cardCount,eventCount,documents.size,
+                reminderIds=reminderIds)
+        } finally { db.endTransaction() }
     }
     @Synchronized fun wipe() {
         db.beginTransaction(); try { for(t in listOf("archive","conversations","memories","tasks","chunks","documents","cards","settings","calendar_events")) db.execSQL("DELETE FROM $t"); db.setTransactionSuccessful() } finally { db.endTransaction() }

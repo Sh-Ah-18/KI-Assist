@@ -49,7 +49,11 @@ internal fun naturalTask(input: String, now: ZonedDateTime): CapturedTask? {
 
 private val explicitTerm = Regex("(?i)^(?:was (?:bedeutet|heißt|ist)|erklär(?:e)?(?: mir)?(?: den begriff)?|übersetz(?:e)?(?: mir)?|what (?:does|is))\\s+(.+)$")
 private val explicitCard = Regex("(?i)^(?:(?:mach(?:e)?|erstell(?:e)?|generier(?:e)?)(?: mir)? (?:eine )?lernkarte (?:zu|über|für)|lernkarte (?:zu|über|für)|make (?:a )?flashcard (?:for|about))\\s+(.+)$")
-private val termWords = Regex("[\\p{L}\\p{N}][\\p{L}\\p{N} -]{0,59}")
+private val subordinateDefinition = Regex(
+    """(?i)^(?:(?:kannst|könntest) du mir (?:bitte )?erklären|erkläre mir)[, :]+was (.+?) (?:bedeutet|heißt|ist)$"""
+)
+private val namedDefinition = Regex("""(?i)^(?:gib mir )?(?:eine )?(?:kurze )?definition (?:von|für) (.+)$""")
+private val termWords = Regex("""[.\p{L}\p{N}][\p{L}\p{N} /+#.()-]{0,69}""")
 private val casual = setOf("hallo","hi","hey","danke","danke dir","guten morgen","guten abend","gute nacht","okay","ok","ja","nein","moin","servus","mach weiter","wie geht es dir","und du","bitte","weiter","stopp","los","neu","passiert","heute")
 private val followUp = Regex("(?i)\\b(?:ich|wir|du|das|noch|erkläre|erzähle|gib|was|wie|wann|wo|wer|warum|kannst|could|meine?)\\b")
 
@@ -57,6 +61,8 @@ internal fun studyTopic(input: String, termMode: Boolean): String? {
     val text = input.trim().trimEnd('?', '.', '!').trim()
     val explicit = explicitCard.matchEntire(text)?.groupValues?.get(1)
         ?: explicitTerm.matchEntire(text)?.groupValues?.get(1)
+        ?: subordinateDefinition.matchEntire(text)?.groupValues?.get(1)
+        ?: namedDefinition.matchEntire(text)?.groupValues?.get(1)
     val topic = (explicit ?: text).trim(' ', '"', '\'', '„', '“', '”', '«', '»')
     if(!termWords.matches(topic) || topic.lowercase(Locale.ROOT) in casual) return null
     if(topic.split(Regex("\\s+")).size > 5 || followUp.containsMatchIn(topic)) return null

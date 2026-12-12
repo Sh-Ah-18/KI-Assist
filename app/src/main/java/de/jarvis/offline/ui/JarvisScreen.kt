@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +61,7 @@ private val shape=RoundedCornerShape(20.dp)
         var action by remember { mutableStateOf("") }
         var exportConversation by remember { mutableStateOf<Long?>(null) }
         val context=LocalContext.current
+        val backupPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::restoreBackup) }
         val modelPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importModel) }
         val calendarPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importCalendar) }
         val documentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importDocument) }
@@ -66,18 +69,45 @@ private val shape=RoundedCornerShape(20.dp)
         val speechPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> vm.importSpeech(uri,speechKind) } }
         val exportPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let { uri -> vm.export(uri,exportConversation) } }
         val notifications=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if(it) vm.notice("Benachrichtigungen erlaubt") else vm.notice("Benachrichtigungen sind deaktiviert; Aufgaben bleiben in der App sichtbar") }
-        val microphone=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if(it) vm.record() else vm.notice("Mikrofonzugriff wurde nicht erlaubt") }
-        fun startMic() {
-            if(s.recording || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.record()
-            else microphone.launch(Manifest.permission.RECORD_AUDIO)
+        var requestVoiceConversation by rememberSaveable { mutableStateOf(false) }
+        val keyboard = LocalSoftwareKeyboardController.current
+        val focus = LocalFocusManager.current
+        fun openVoiceConversation() {
+            focus.clearFocus()
+            keyboard?.hide()
+            vm.startVoiceConversation()
+        }
+        val microphone=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            when {
+                !granted -> vm.notice("Mikrofonzugriff wurde nicht erlaubt")
+                tab!=0 -> Unit
+                requestVoiceConversation -> openVoiceConversation()
+                else -> vm.record()
+            }
+        }
+        fun startMic(conversation: Boolean = false) {
+            if(s.recording && !conversation) {
+                vm.finishVoiceInput()
+            } else if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) {
+                if(conversation) openVoiceConversation() else vm.record()
+            } else {
+                requestVoiceConversation = conversation
+                microphone.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        LaunchedEffect(tab) {
+            if(tab!=0) vm.endVoiceConversation()
         }
         fun requestExport(id: Long?) { exportConversation=id; dialog="export" }
+        val clock by produceState(ZonedDateTime.now()) {
+            while(true) { value=ZonedDateTime.now(); delay(15_000) }
+        }
         Scaffold(
             topBar={ Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(horizontal=22.dp,vertical=12.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Surface(color=panel,shape=RoundedCornerShape(14.dp),modifier=Modifier.size(42.dp)) { Box(contentAlignment=Alignment.Center) { Text("J",fontSize=24.sp,color=blue,fontWeight=FontWeight.Bold) } }
                     Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) { Text("JARVIS",fontWeight=FontWeight.Bold,fontSize=21.sp,letterSpacing=3.sp); Text("DEIN PRIVATER ASSISTENT",fontSize=9.sp,letterSpacing=1.7.sp,color=muted) }
+                    Column(Modifier.weight(1f)) { Text("JARVIS",fontWeight=FontWeight.Bold,fontSize=21.sp,letterSpacing=3.sp); Text(deviceDate(clock),fontSize=10.sp,color=muted,maxLines=2) }
                     Surface(color=Color(0xFF12332D),shape=RoundedCornerShape(30.dp)) { Text("●  OFFLINE",Modifier.padding(horizontal=10.dp,vertical=7.dp),color=Color(0xFF8CE0C1),fontSize=10.sp,fontWeight=FontWeight.Bold) }
                 }
             } },
@@ -108,12 +138,12 @@ private val shape=RoundedCornerShape(20.dp)
                     }
                 }
                 else when(tab) {
-                    0 -> Chat(s,vm,onMic={startMic()},onHistory={dialog="history"},onMemory={ source=it.id; memory=null; memoryKind=if(s.mode==TERM_MODE && it.role=="assistant") "Begriff" else "Fakt"; action=it.text; dialog="memory" },onAction={ text -> editingTask=null; action=text; dialog="task" },onModel={tab=5})
+                    0 -> Chat(s,vm,onMic={startMic()},onVoice={startMic(conversation=true)},onHistory={dialog="history"},onMemory={ source=it.id; memory=null; memoryKind=if(s.mode==TERM_MODE && it.role=="assistant") "Begriff" else "Fakt"; action=it.text; dialog="memory" },onAction={ text -> editingTask=null; action=text; dialog="task" },onModel={tab=5})
                     1 -> MemoryScreen(s,vm,onOpenChat={id -> vm.selectChat(id);tab=0},onAdd={kind -> memory=null;memoryKind=kind;source=null;action="";dialog="memory"},onEdit={memory=it;memoryKind=it.kind;source=it.source;action=it.text;dialog="memory"})
                     2 -> TasksScreen(s,vm,onAdd={editingTask=null;action="";dialog="task"},onEdit={t -> editingTask=t; action="";dialog="task"},onCalendar={dialog="calendar"},onNotify={if(Build.VERSION.SDK_INT>=33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.notice("Benachrichtigungen sind in den Android-Einstellungen verwaltbar")},onExact={if(Build.VERSION.SDK_INT>=31) context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${context.packageName}")))})
                     3 -> LibraryScreen(s,vm,onImport={documentPicker.launch(arrayOf("application/pdf","text/plain"))})
                     4 -> LearningScreen(s,vm,onAdd={dialog="card"},onChat={vm.mode("Lernen");tab=0})
-                    5 -> SettingsScreen(s,vm,onModel={modelPicker.launch(arrayOf("*/*"))},onSpeech={kind -> speechKind=kind; speechPicker.launch(arrayOf("*/*"))},onExport={requestExport(null)},onDelete={dialog="wipe"},onHelp={dialog="help"},onLicenses={dialog="licenses"})
+                    5 -> SettingsScreen(s,vm,onModel={modelPicker.launch(arrayOf("*/*"))},onSpeech={kind -> speechKind=kind; speechPicker.launch(arrayOf("*/*"))},onExport={requestExport(null)},onRestore={backupPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))},onDelete={dialog="wipe"},onHelp={dialog="help"},onLicenses={dialog="licenses"})
                 }
             }
         }
@@ -136,7 +166,7 @@ private val shape=RoundedCornerShape(20.dp)
                 vm.addTask(title,reminder,category,editingTask?.id)
                 dialog=null
             }
-            "calendar" -> Confirm("ICS-Kalender importieren","Die Datei aktualisiert die Termine aus dem letzten ICS-Import in JARVIS.",onDismiss={dialog=null},label="Datei auswählen") {
+            "calendar" -> Confirm("Kalender importieren","Wähle eine ICS-Datei oder einen ZIP-Kalenderexport. Die Termine ersetzen den letzten erfolgreichen Import.",onDismiss={dialog=null},label="Datei auswählen") {
                 dialog=null
                 calendarPicker.launch(arrayOf("*/*"))
             }
@@ -154,7 +184,7 @@ private val shape=RoundedCornerShape(20.dp)
 @Composable private fun Page(title: String,subtitle: String,content: @Composable ColumnScope.()->Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         Text(title,fontSize=27.sp,fontWeight=FontWeight.SemiBold)
-        Text(subtitle,color=muted,fontSize=13.sp,lineHeight=20.sp)
+        if(subtitle.isNotBlank()) Text(subtitle,color=muted,fontSize=13.sp,lineHeight=20.sp)
         content(); Spacer(Modifier.height(10.dp))
     }
 }
@@ -164,7 +194,7 @@ private val shape=RoundedCornerShape(20.dp)
         Column { Text(title,fontWeight=FontWeight.SemiBold,fontSize=14.sp); Spacer(Modifier.height(6.dp));Text(text,color=muted,fontSize=12.sp,lineHeight=19.sp) }
     } }
 }
-@Composable private fun Chat(s: UiState,vm: JarvisViewModel,onMic: ()->Unit,onHistory: ()->Unit,onMemory: (Message)->Unit,onAction: (String)->Unit,onModel: ()->Unit) {
+@Composable private fun Chat(s: UiState,vm: JarvisViewModel,onMic: ()->Unit,onVoice: ()->Unit,onHistory: ()->Unit,onMemory: (Message)->Unit,onAction: (String)->Unit,onModel: ()->Unit) {
     val list=rememberLazyListState()
     LaunchedEffect(s.messages.size,s.streamed.length) { if(list.layoutInfo.totalItemsCount>0) list.scrollToItem(list.layoutInfo.totalItemsCount-1) }
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -180,18 +210,17 @@ private val shape=RoundedCornerShape(20.dp)
         LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             if(s.messages.isEmpty()) item {
                 Column(verticalArrangement=Arrangement.spacedBy(18.dp)) {
-                    Text("Begriffe verstehen",fontSize=36.sp,lineHeight=43.sp,fontWeight=FontWeight.Light)
-                    Text("Frag nach einem deutschen oder englischen Begriff. JARVIS erklärt ihn in beiden Sprachen und gibt Beispiele.",color=muted,fontSize=15.sp,lineHeight=24.sp)
+                    Text("Was steht an?",fontSize=33.sp,lineHeight=41.sp,fontWeight=FontWeight.Light)
                     if(s.model.isBlank()) {
                         InfoCard("Dein Modell fehlt noch","Importiere ein GGUF-Instruct-Modell. Erst dann kann JARVIS echte Antworten erzeugen.",Icons.Outlined.Memory)
                         Button(onClick=onModel,shape=RoundedCornerShape(12.dp)){Text("Modell einrichten")}
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        SuggestionChip(onClick={vm.mode(TERM_MODE);vm.draft("Accountability")},label={Text("Accountability",fontSize=12.sp)})
-                        SuggestionChip(onClick={vm.mode(TERM_MODE);vm.draft("Verhältnismäßigkeit")},label={Text("Verhältnismäßigkeit",fontSize=12.sp)})
+                        SuggestionChip(onClick={vm.draft("Welche Aufgaben sind offen?");vm.send()},label={Text("Offene Aufgaben",fontSize=12.sp)})
+                        SuggestionChip(onClick={vm.draft("Was weißt du über mich?");vm.send()},label={Text("Mein Gedächtnis",fontSize=12.sp)})
                     }
-                    val tasks=s.tasks.filter { !it.done }.take(2)
-                    if(tasks.isNotEmpty()) { Text("ALS NÄCHSTES",fontSize=10.sp,letterSpacing=2.sp,color=muted); tasks.forEach { Text("${it.local.replace('T',' ')} · ${it.title}",fontSize=13.sp) } }
+                    val tasks=prioritizedTasks(s.tasks).take(2)
+                    if(tasks.isNotEmpty()) { Text("ALS NÄCHSTES",fontSize=10.sp,letterSpacing=2.sp,color=muted); tasks.forEach { Text(it.title,fontSize=13.sp) } }
                 }
             }
             items(s.messages,key={it.id}) { m ->
@@ -200,7 +229,7 @@ private val shape=RoundedCornerShape(20.dp)
                     Surface(color=if(m.role=="user") Color(0xFF1C3048) else panel,shape=shape) {
                         Column(Modifier.padding(16.dp)) {
                             androidx.compose.foundation.text.selection.SelectionContainer {
-                                if(m.role=="assistant") FormattedReply(m.text)
+                                if(m.role=="assistant") FormattedReply(visibleReply(m.text).ifBlank { "Diese Antwort enthielt nur Ablagedaten." })
                                 else Text(m.text,fontSize=15.sp,lineHeight=24.sp)
                             }
                             Row {
@@ -210,7 +239,7 @@ private val shape=RoundedCornerShape(20.dp)
                                     IconButton(onClick={onMemory(m)},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.BookmarkBorder,"Im Gedächtnis speichern",modifier=Modifier.size(16.dp),tint=muted)}
                                 }
                                 if(m.role=="assistant") {
-                                    IconButton(onClick={vm.speak(m.text)},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.VolumeUp,"Offline vorlesen",modifier=Modifier.size(16.dp),tint=muted)}
+                                    IconButton(onClick={vm.speak(visibleReply(m.text))},enabled=!s.busy,modifier=Modifier.size(34.dp)){Icon(Icons.Outlined.VolumeUp,"Offline vorlesen",modifier=Modifier.size(16.dp),tint=muted)}
                                     val candidate=m.text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
                                     if(candidate.startsWith("{") && candidate.endsWith("}")) TextButton(onClick={onAction(candidate)},enabled=!s.busy){Text("Aktion prüfen",fontSize=11.sp)}
                                 }
@@ -219,41 +248,83 @@ private val shape=RoundedCornerShape(20.dp)
                     }
                 }
             }
+            if(s.canContinue && !s.busy) item { OutlinedButton(onClick=vm::continueReply) { Text("Antwort fortsetzen") } }
             if(s.streamed.isNotEmpty()) item { Surface(color=panel,shape=shape) { Box(Modifier.padding(16.dp)) { FormattedReply(s.streamed) } } }
             if(s.audioStatus.isNotEmpty()) item { Text(s.audioStatus,color=MaterialTheme.colorScheme.error,fontSize=12.sp) }
             if(s.sources.isNotEmpty()) item { Column(verticalArrangement=Arrangement.spacedBy(6.dp)) { Text("ABGERUFENE QUELLEN",fontSize=10.sp,color=blue,letterSpacing=1.sp);s.sources.forEach { Text(it.citation,color=muted,fontSize=11.sp) } } }
         }
+        if(s.voiceConversation) {
+            val level by vm.voiceLevel.collectAsStateWithLifecycle()
+            VoiceConversationPanel(
+                listening=s.recording,
+                speaking=s.speaking,
+                level=level,
+                onFinishInput=vm::finishVoiceInput,
+                onEnd=vm::endVoiceConversation
+            )
+        }
         Row(Modifier.padding(horizontal=14.dp,vertical=10.dp).fillMaxWidth(),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value=s.draft,onValueChange=vm::draft,modifier=Modifier.weight(1f),placeholder={Text(if(s.mode==TERM_MODE) "Begriff eingeben" else "Nachricht schreiben",fontSize=13.sp)},shape=RoundedCornerShape(22.dp),maxLines=5,enabled=!s.busy)
-            FilledTonalIconButton(onClick=onMic,enabled=!s.busy||s.recording,modifier=Modifier.size(45.dp)) { Icon(if(s.recording) Icons.Outlined.Stop else Icons.Outlined.Mic,"Sprache aufnehmen / Aufnahme beenden") }
+            if(!s.voiceConversation) {
+                FilledTonalIconButton(onClick=onMic,enabled=!s.busy||s.recording,modifier=Modifier.size(48.dp)) {
+                    Icon(if(s.recording) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                        if(s.recording) "Diktat abschließen" else "Nachricht diktieren")
+                }
+                VoiceConversationButton(enabled=!s.busy,onStart=onVoice)
+            }
             FilledIconButton(onClick=vm::send,enabled=!s.busy&&s.draft.isNotBlank(),modifier=Modifier.size(45.dp)){Icon(Icons.Outlined.ArrowUpward,"Senden")}
         }
     }
 }
 @Composable private fun MemoryScreen(s: UiState,vm: JarvisViewModel,onOpenChat: (Long)->Unit,onAdd: (String)->Unit,onEdit: (Memory)->Unit) {
-    Page("Gedächtnis","Du entscheidest, was JARVIS behalten soll. Einträge werden bei passenden Fragen lokal abgerufen.") {
-        var termsOnly by rememberSaveable { mutableStateOf(false) }
+    var section by rememberSaveable { mutableStateOf("Persönlich") }
+    var query by rememberSaveable { mutableStateOf("") }
+    val termsOnly=section=="Begriffe"
+    val entries=s.memories.filter { it.kind.startsWith("Begriff",true)==termsOnly }
+    Page("Gedächtnis","") {
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected=!termsOnly,onClick={termsOnly=false},label={Text("Alles")})
-            FilterChip(selected=termsOnly,onClick={termsOnly=true},label={Text("Begriffe")})
+            for(label in listOf("Persönlich","Begriffe")) {
+                FilterChip(section==label,onClick={section=label;query=""},label={Text(label)})
+            }
         }
+        OutlinedTextField(query,{query=it},label={Text(if(termsOnly) "Begriff suchen" else "Eintrag suchen")},
+            modifier=Modifier.fillMaxWidth(),singleLine=true)
         Button(onClick={onAdd(if(termsOnly) "Begriff" else "Fakt")},enabled=!s.busy) {
             Icon(Icons.Outlined.Add,null)
             Text(if(termsOnly) "Begriff hinzufügen" else "Eintrag hinzufügen")
         }
-        var query by remember { mutableStateOf("") }
-        OutlinedTextField(query,{query=it},label={Text("Gedächtnis & Archiv durchsuchen")},modifier=Modifier.fillMaxWidth(),trailingIcon={IconButton(onClick={vm.search(query)},enabled=!s.busy){Icon(Icons.Outlined.Search,"Suchen")}})
-        val results = s.memories.filter { (!termsOnly || it.kind.equals("Begriff",true) || it.kind.equals("Begriffe",true)) && it.text.contains(query,true) }
-        results.forEach { m ->
-            Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
-                Text(m.kind.uppercase(),color=blue,fontSize=10.sp,letterSpacing=1.sp)
-                Text(m.text,Modifier.padding(vertical=10.dp),lineHeight=22.sp)
-                Text(m.source?.let { "Quelle: Gesprächsnachricht #$it" } ?: "Manuell gespeichert",fontSize=10.sp,color=muted)
-                Row { TextButton(onClick={onEdit(m)},enabled=!s.busy){Text("Bearbeiten")};TextButton(onClick={vm.deleteMemory(m.id)},enabled=!s.busy){Text("Löschen")} }
-            } }
+        val results=entries.filter {
+            val term=if(termsOnly) savedTerm(it.text) else null
+            val shown=if(term==null) compactFact(it.text) else "${term.topic} ${term.explanation}"
+            shown.contains(query,true)
         }
-        if(results.isEmpty()) Text(if(termsOnly) "Keine gespeicherten Begriffe gefunden." else "Keine passenden Einträge gefunden.",color=muted)
-        s.searchResults.forEach { m -> TextButton(onClick={onOpenChat(m.conversation)}) { Text("Archiv #${m.conversation}: ${m.text.take(220)}") } }
+        for(memory in results) {
+            val term=if(termsOnly) savedTerm(memory.text) else null
+            val personal=if(termsOnly) memory.text else compactFact(memory.text)
+            val split=personal.indexOf(':')
+            val heading=term?.topic ?: if(!termsOnly && split in 1..35) personal.substring(0,split).trim() else memory.kind
+            val detail=term?.explanation ?: when {
+                termsOnly -> conciseTermDefinition("",memory.text) ?: "Ergänze eine kurze Erklärung."
+                split in 1..35 -> personal.substring(split+1).trim()
+                else -> personal
+            }
+            Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text(heading,fontWeight=FontWeight.SemiBold,fontSize=17.sp,color=blue)
+                    FormattedReply(detail)
+                    if(memory.source!=null) Text("Aus einem Chat",fontSize=11.sp,color=muted)
+                    Row {
+                        TextButton(onClick={onEdit(memory)},enabled=!s.busy){Text("Bearbeiten")}
+                        TextButton(onClick={vm.deleteMemory(memory.id)},enabled=!s.busy){Text("Löschen")}
+                    }
+                }
+            }
+        }
+        if(results.isEmpty()) Text(if(termsOnly) "Keine Begriffe gefunden." else "Keine persönlichen Einträge gefunden.",color=muted)
+        if(query.isNotBlank()) TextButton(onClick={vm.search(query)},enabled=!s.busy){Text("Auch im Chatarchiv suchen")}
+        if(query.isNotBlank()) s.searchResults.forEach { message ->
+            TextButton(onClick={onOpenChat(message.conversation)}) { Text(visibleReply(message.text).take(180)) }
+        }
     }
 }
 @Composable private fun TasksScreen(s: UiState,vm: JarvisViewModel,onAdd: ()->Unit,onEdit: (Task)->Unit,onCalendar: ()->Unit,onNotify: ()->Unit,onExact: ()->Unit) {
@@ -265,15 +336,15 @@ private val shape=RoundedCornerShape(20.dp)
         Row { TextButton(onClick=onNotify){Text("Benachrichtigungen",fontSize=12.sp)};TextButton(onClick=onExact){Text("Exakte Alarme",fontSize=12.sp)} }
         if(!Reminders.exact(LocalContext.current)) InfoCard("Exakte Alarme nicht erlaubt","Erinnerungen können verspätet erscheinen. Erlaube exakte Alarme in Android. Bei erzwungenem App-Stopp bleiben Alarme bis zum nächsten Öffnen aus.",Icons.Outlined.Schedule)
         if(s.tasks.isEmpty()) Text("Noch keine Aufgaben.",color=muted)
-        s.tasks.forEach { task -> Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+        (prioritizedTasks(s.tasks)+s.tasks.filter(Task::done)).forEach { task -> Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
             Checkbox(checked=task.done,onCheckedChange={if(!task.done) vm.taskDone(task.id)},enabled=!s.busy&&!task.done)
-            Column(Modifier.weight(1f)) { Text(task.title,fontWeight=FontWeight.Medium);if(task.local.isNotEmpty()) Text("${task.local.replace('T',' ')} · ${task.zone}",fontSize=11.sp,color=muted);Text(task.category,fontSize=11.sp,color=muted) }
+            Column(Modifier.weight(1f)) { Text(task.title,fontWeight=FontWeight.Medium);if(task.local.isNotEmpty()) Text(taskTime(task)?.let(::deviceDate) ?: task.local,fontSize=11.sp,color=muted);Text(task.category,fontSize=11.sp,color=muted) }
             IconButton(onClick={onEdit(task)},enabled=!s.busy){Icon(Icons.Outlined.Edit,"Aufgabe bearbeiten")}
             IconButton(onClick={vm.deleteTask(task.id)},enabled=!s.busy){Icon(Icons.Outlined.DeleteOutline,"Aufgabe löschen")}
         } } }
         HorizontalDivider(color=panel)
         Text("Importierter Kalender",fontSize=19.sp,fontWeight=FontWeight.Medium)
-        OutlinedButton(onClick=onCalendar,enabled=!s.busy){Text("ICS-Kalender importieren")}
+        OutlinedButton(onClick=onCalendar,enabled=!s.busy){Text("ICS oder Kalender-ZIP importieren")}
         if(s.calendar.isEmpty()) Text("Keine Termine für die nächsten 30 Tage.",color=muted,fontSize=13.sp)
         s.calendar.forEach { Text(it.label(now.zone),fontSize=14.sp) }
     }
@@ -349,7 +420,7 @@ private val shape=RoundedCornerShape(20.dp)
     )
 }
 
-@Composable private fun SettingsScreen(s: UiState,vm: JarvisViewModel,onModel: ()->Unit,onSpeech: (String)->Unit,onExport: ()->Unit,onDelete: ()->Unit,onHelp: ()->Unit,onLicenses: ()->Unit) {
+@Composable private fun SettingsScreen(s: UiState,vm: JarvisViewModel,onModel: ()->Unit,onSpeech: (String)->Unit,onExport: ()->Unit,onRestore: ()->Unit,onDelete: ()->Unit,onHelp: ()->Unit,onLicenses: ()->Unit) {
     var context by remember(s.context) { mutableStateOf(s.context.toString()) }
     var threads by remember(s.threads) { mutableStateOf(s.threads.toString()) }
     var temp by remember(s.temperature) { mutableStateOf(s.temperature.toString()) }
@@ -363,7 +434,7 @@ private val shape=RoundedCornerShape(20.dp)
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Schnelle Antworten",fontSize=14.sp)
-                Text("Kürzerer Gesprächskontext und bis zu 320 Antworttokens",fontSize=12.sp,color=muted)
+                Text("Kürzerer Gesprächskontext",fontSize=12.sp,color=muted)
             }
             Switch(checked=s.quickMode,onCheckedChange=vm::quickMode,enabled=!s.busy)
         }
@@ -423,6 +494,11 @@ private val shape=RoundedCornerShape(20.dp)
             }
             Switch(checked=s.autoSave,onCheckedChange=vm::autoSave,enabled=!s.busy)
         }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("Im Chat an offene Aufgaben erinnern",Modifier.weight(1f),fontSize=13.sp)
+            Switch(checked=s.taskNudges,onCheckedChange=vm::taskNudges,enabled=!s.busy)
+        }
+        OutlinedButton(onClick=onRestore,enabled=!s.busy){Text("JARVIS-Sicherung importieren")}
         OutlinedButton(onClick=onExport,enabled=!s.busy){Text("Alle Inhalte als JSON exportieren")}
         TextButton(onClick=onDelete,enabled=!s.busy){Text("Alle lokalen Inhalte löschen",color=MaterialTheme.colorScheme.error)}
         TextButton(onClick=onLicenses){Text("Open-Source-Lizenzen")}
@@ -433,16 +509,38 @@ private val shape=RoundedCornerShape(20.dp)
     AlertDialog(onDismissRequest=onDismiss,title={Text(title)},text={Text(text)},confirmButton={TextButton(onClick=confirm){Text(label)}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
 }
 @Composable private fun MemoryDialog(initial: String,initialKind: String,source: Long?,onDismiss: ()->Unit,onSave: (String,String)->Unit) {
-    var text by remember { mutableStateOf(initial) };var kind by remember { mutableStateOf(initialKind) }
-    AlertDialog(onDismissRequest=onDismiss,title={Text("Gedächtnis bearbeiten")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(text,{text=it},label={Text("Information")},minLines=3,maxLines=8)
-        OutlinedTextField(kind,{kind=it},label={Text("Kategorie")})
-        Text(source?.let { "Quelle: Gesprächsnachricht #$it" } ?: "Quelle: manuell",color=muted,fontSize=11.sp)
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected=kind=="Fakt",onClick={kind="Fakt"},label={Text("Fakt")})
-            FilterChip(selected=kind=="Begriff",onClick={kind="Begriff"},label={Text("Begriff")})
-        }
-    }},confirmButton={TextButton(onClick={onSave(text,kind)},enabled=text.isNotBlank()){Text("Speichern")}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
+    val existingTerm=remember(initial) { savedTerm(initial) }
+    var personal by remember(initial) { mutableStateOf(compactFact(initial)) }
+    var topic by remember(initial) { mutableStateOf(existingTerm?.topic.orEmpty()) }
+    var definition by remember(initial) { mutableStateOf(existingTerm?.explanation.orEmpty()) }
+    var term by remember(initialKind) { mutableStateOf(initialKind.startsWith("Begriff",true)) }
+    AlertDialog(
+        onDismissRequest=onDismiss,title={Text(if(term) "Begriff bearbeiten" else "Gedächtnis bearbeiten")},
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!term,onClick={term=false},label={Text("Persönlich")})
+                    FilterChip(term,onClick={term=true},label={Text("Begriff")})
+                }
+                if(term) {
+                    OutlinedTextField(topic,{topic=it},label={Text("Begriff")},singleLine=true)
+                    OutlinedTextField(definition,{definition=it},label={Text("Kurze Erklärung")},minLines=2,maxLines=6)
+                    if(definition.isBlank() && topic.isNotBlank() && initial.isNotBlank()) {
+                        val suggestion=remember(initial,topic) { conciseTermDefinition(topic,initial) }
+                        if(suggestion!=null) TextButton(onClick={definition=suggestion}) { Text("Definition aus der Antwort übernehmen") }
+                    }
+                } else OutlinedTextField(personal,{personal=it},label={Text("Persönliche Angabe")},minLines=2,maxLines=7)
+                if(source!=null) Text("Aus einem Chat",fontSize=11.sp,color=muted)
+            }
+        },
+        confirmButton={
+            TextButton(enabled=if(term) topic.isNotBlank()&&definition.isNotBlank() else personal.isNotBlank(),onClick={
+                if(term) onSave("${topic.trim()}: ${definition.trim()}","Begriff")
+                else onSave(compactFact(personal),if(initialKind.startsWith("Begriff",true)) "Fakt" else initialKind)
+            }) { Text("Speichern") }
+        },
+        dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}}
+    )
 }
 @Composable private fun TaskDialog(json: String,onDismiss: ()->Unit,existing: Task?=null,onSave: (String,ReminderAction?,String)->Unit) {
     val proposal=remember(json) { runCatching { ReminderAction.parse(json,Instant.MIN) }.getOrNull() }

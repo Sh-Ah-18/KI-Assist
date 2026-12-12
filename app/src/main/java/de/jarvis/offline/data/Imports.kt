@@ -64,12 +64,12 @@ class Imports(private val context: Context) {
         return "$title importiert · ${pages.size} Textseite(n)"
     }
     fun calendar(uri: Uri, now: ZonedDateTime): CalendarImport {
-        val limit = 3 * 1024 * 1024
-        val bytes = context.contentResolver.openInputStream(uri)?.use { readBounded(it,limit + 1) }
-            ?: error("ICS-Datei konnte nicht geöffnet werden.")
-        require(bytes.size <= limit) { "Die ICS-Datei ist größer als 3 MB." }
-        return try { readCalendar(bytes.inputStream(),now) }
-        catch(e: net.fortuna.ical4j.data.ParserException) { throw IllegalArgumentException("Die Datei ist kein lesbarer ICS-Kalender.",e) }
+        try {
+            return context.contentResolver.openInputStream(uri)?.use { readCalendar(it, now) }
+                ?: error("Kalenderdatei konnte nicht geöffnet werden.")
+        } catch (e: java.io.IOException) {
+            throw IllegalArgumentException("Kalenderdatei konnte nicht gelesen werden. Wähle eine ICS-Datei oder einen Kalender-ZIP-Export.",e)
+        }
     }
 
     fun speechPackage(uri: Uri, kind: String): String {

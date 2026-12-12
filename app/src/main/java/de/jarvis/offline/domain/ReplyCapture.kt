@@ -15,7 +15,6 @@ internal val captureInstruction = """
     Nur neue sinnvolle Zeilen, keine Vermutungen. Beende mit </ablage>. Bei nichts Relevanten lass den Block weg.
 """.trimIndent()
 
-internal data class StudyEntry(val topic: String, val explanation: String)
 internal data class CardEntry(val question: String, val answer: String)
 internal data class ReplyCapture(
     val facts: List<String>,
@@ -24,31 +23,39 @@ internal data class ReplyCapture(
     val cards: List<CardEntry>
 )
 
+private val unframedRow = Regex("""(?i)^\h*(?:[-*+]\h+|>\h*)?(?:`)?[FTBK]\h*\|""")
+private val pendingRow = Regex("""(?i)^\h*(?:[-*+]\h+|>\h*)?(?:`)?[FTBK]\h*$""")
+private val tableDivider = Regex("""^\h*\|?\h*:?-{2,}:?\h*(?:\|\h*:?-{2,}:?\h*)+\|?\h*$""")
+
 internal fun visibleReply(text: String): String {
-    val index=text.indexOf(CAPTURE_START,ignoreCase=true)
-    if(index>=0) return text.substring(0,index).trimEnd()
-    val partial=(1 until CAPTURE_START.length).lastOrNull { text.endsWith(CAPTURE_START.take(it),ignoreCase=true) } ?: 0
-    return text.dropLast(partial)
+    val index = text.indexOf(CAPTURE_START, ignoreCase = true)
+    val raw = if (index >= 0) {
+        val end = text.indexOf(CAPTURE_END, index + CAPTURE_START.length, ignoreCase = true)
+        val before = text.substring(0, index).trimEnd()
+        val after = if (end < 0) "" else text.substring(end + CAPTURE_END.length).trimStart()
+        listOf(before, after).filter(String::isNotBlank).joinToString("\n")
+    } else {
+        val partial = (1 until CAPTURE_START.length)
+            .lastOrNull { text.endsWith(CAPTURE_START.take(it), ignoreCase = true) } ?: 0
+        text.dropLast(partial)
+    }
+    val lines = raw.split('\n')
+    var insideTable = false
+    return lines.filterIndexed { number, line ->
+        // An ordinary Markdown table can also begin with a single-letter column.
+        if (line.isBlank() || '|' !in line) insideTable = false
+        if (lines.getOrNull(number + 1)?.let(tableDivider::matches) == true) insideTable = true
+        insideTable || (!unframedRow.containsMatchIn(line) &&
+            (number != lines.lastIndex || !pendingRow.matches(line)))
+    }.joinToString("\n")
 }
 
-private val vocabulary=Regex("[\\p{L}\\p{N}]{3,}")
-private val termTitle=Regex("[\\p{L}\\p{N}][\\p{L}\\p{N} /+.-]{0,59}")
-private val genericTopics=setOf("begriff","definition","deutsch","englisch","beispiel","beispiele","antwort","zusammenfassung","kurz erklärt","fazit","gegenüberstellung","hinweis","aufgabe","empfehlung","plan","nächste schritte")
-private val refusal=Regex("(?i)^(?:tut mir leid|leider (?:weiß|kann)|ich kann (?:das|dir).{0,30}nicht)\\b")
-private val definitionLine=Regex(
-    """(?im)^\s*(?:[-*] +)?(?:\*\*([\p{L}][^*\n]{0,57})\*\*|([\p{L}][^:\n]{0,57}?))(?:\s*:\s*|\s+(?:bedeutet|bezeichnet|ist|refers to|means)[,:]?\s+)(.{23,})$"""
-)
+private val vocabulary = Regex("[\\p{L}\\p{N}]{3,}")
+private val refusal = Regex("(?i)^(?:tut mir leid|leider (?:weiß|kann)|ich kann (?:das|dir).{0,30}nicht)\\b")
 
-private fun normalize(text: String): String = text.trim().replace(Regex("\\s+")," ").lowercase(Locale.ROOT)
-private fun titleIsValid(topic: String) = termTitle.matches(topic) && topic.count { it==' ' }<5 && normalize(topic) !in genericTopics
-private fun validAnswer(answer: String) = answer.count(Char::isLetter)>=18 && !refusal.containsMatchIn(answer.trim())
+private fun normalize(text: String): String = text.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+private fun validAnswer(answer: String) = answer.count(Char::isLetter) >= 8 && !refusal.containsMatchIn(answer.trim())
 private fun words(text: String) = vocabulary.findAll(normalize(text)).map { it.value }.toSet()
-
-internal fun savedTerm(text: String): StudyEntry? {
-    val topic=text.substringBefore(':').trim()
-    val detail=text.substringAfter(':',"").trim()
-    return if(titleIsValid(topic) && validAnswer(detail)) StudyEntry(topic,detail) else null
-}
 
 internal fun captureReply(raw: String, input: String, visible: String, requestedTopic: String?, now: ZonedDateTime): ReplyCapture {
     val source=normalize(input)
@@ -69,12 +76,14 @@ internal fun captureReply(raw: String, input: String, visible: String, requested
         return validAnswer(answer) && candidate.isNotEmpty() && candidate.count { it in visibleWords }*2>=candidate.size
     }
     fun addTerm(topic: String,detail: String) {
-        if(titleIsValid(topic) && validAnswer(detail)) terms.putIfAbsent(entryKey(topic),StudyEntry(topic,detail))
+        if (!validTermTitle(topic)) return
+        val concise = conciseTermDefinition(topic, detail) ?: return
+        terms.putIfAbsent(entryKey(topic), StudyEntry(topic, concise))
     }
     fun addCard(question: String,answer: String) {
-        if(question.length in 6..180 && validAnswer(answer)) {
-            cards.putIfAbsent(entryKey(question),CardEntry(question,answer))
-        }
+        if (question.length !in 6..180) return
+        val concise = conciseTermDefinition("", answer) ?: return
+        cards.putIfAbsent(entryKey(question), CardEntry(question, concise))
     }
     if(notesEnd>=0) for(line in raw.substring(notesStart+CAPTURE_START.length,notesEnd).lineSequence().take(12)) {
         val fields=line.trim().split('|',limit=3).map(String::trim)
@@ -92,19 +101,10 @@ internal fun captureReply(raw: String, input: String, visible: String, requested
     }
 
     if(validAnswer(visible) && !visible.trimStart().startsWith("{") && !visible.trimStart().startsWith("```json")) {
-        requestedTopic?.let { addTerm(it,visible) }
-        for(match in definitionLine.findAll(visible).take(4)) {
-            val topic=match.groupValues[1].ifBlank { match.groupValues[2] }.trim()
-            addTerm(topic,match.groupValues[3].trim())
-        }
+        requestedTopic?.let { addTerm(it, visible) }
+        for (term in explainedTerms(visible).take(4)) addTerm(term.topic, term.explanation)
     }
-    for(term in terms.values) {
-        // Keep cards short enough to review, while the full explanation is retained under Begriffe.
-        val answer=term.explanation.lineSequence().map(String::trim)
-            .firstOrNull { validAnswer(it) && !it.startsWith("#") && !it.startsWith("|") }
-            ?: term.explanation
-        addCard("Was bedeutet ${term.topic}?",answer.take(650))
-    }
+    for (term in terms.values) addCard("Was bedeutet ${term.topic}?", term.explanation)
     return ReplyCapture(facts.distinctBy(::entryKey).take(3),tasks.distinctBy { entryKey(it.title) }.take(3),
         terms.values.take(4),cards.values.take(6))
 }

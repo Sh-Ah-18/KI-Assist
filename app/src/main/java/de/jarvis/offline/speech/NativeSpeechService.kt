@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
+import android.os.SystemClock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -27,6 +28,7 @@ private const val ANDROID_SPEAK = 8
 private const val PLAY_PART = 9
 private const val FINISH_PLAYBACK = 10
 private const val PART_PLAYED = 11
+private const val RECORDING_LEVEL = 12
 
 internal class PlaybackInterrupted(val unplayed: String?,cause: Exception) :
     IllegalStateException(cause.message,cause)
@@ -60,17 +62,26 @@ class NativeSpeechService : Service() {
         val root = message.data.getString("root").orEmpty()
         val input = message.data.getString("input").orEmpty()
         val language = message.data.getString("language").orEmpty()
+        val handsFree = message.data.getBoolean("handsFree")
         if(operation==RECOGNIZE) speech.prepareRecording()
         if(operation==SPEAK) speech.prepareSpeaking()
         val parts = if(operation==SPEAK || operation==ANDROID_SPEAK) Channel<String>(1) else null
         playback=parts
         job = scope.launch {
             val played = { respond(client,PART_PLAYED,"") }
+            var lastLevelAt = 0L
+            val level: (Float) -> Unit = { value ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastLevelAt >= 70L) {
+                    lastLevelAt = now
+                    respond(client, RECORDING_LEVEL, "") { putFloat("level", value) }
+                }
+            }
             try {
                 val text = when(operation) {
-                    ANDROID_RECOGNIZE -> deviceSpeech.recognize(language) { isActive }
+                    ANDROID_RECOGNIZE -> deviceSpeech.recognize(language, level) { isActive }
                     ANDROID_SPEAK -> { deviceSpeech.speak(checkNotNull(parts),language,root,played); "" }
-                    RECOGNIZE -> withContext(Dispatchers.IO) { speech.recordAndRecognize(root,input) }
+                    RECOGNIZE -> withContext(Dispatchers.IO) { speech.recordAndRecognize(root, input, handsFree, level) }
                     else -> withContext(Dispatchers.IO) { speech.speak(checkNotNull(parts),root,played); "" }
                 }
                 respond(client,SUCCESS,text)
@@ -90,9 +101,14 @@ class NativeSpeechService : Service() {
         }
     }
 
-    private fun respond(client: Messenger, code: Int, text: String) {
+    private fun respond(client: Messenger, code: Int, text: String, extra: Bundle.() -> Unit = {}) {
         try {
-            client.send(Message.obtain(null,code).apply { data = Bundle().apply { putString("text",text) } })
+            client.send(Message.obtain(null, code).apply {
+                data = Bundle().apply {
+                    putString("text", text)
+                    extra()
+                }
+            })
         } catch (_: RemoteException) { /* The calling screen has gone away. */ }
     }
 
@@ -113,11 +129,19 @@ internal class NativeSpeechClient(private val context: Context) {
     private var finish: (() -> Unit)? = null
     private var recognition: CompletableDeferred<String>? = null
 
-    suspend fun recognize(root: String, language: String, active: () -> Boolean): String =
-        run(RECOGNIZE,root,language,active=active)
+    suspend fun recognize(
+        root: String,
+        language: String,
+        handsFree: Boolean = false,
+        level: (Float) -> Unit = {},
+        active: () -> Boolean
+    ): String = run(RECOGNIZE, root, language, active = active, handsFree = handsFree, level = level)
 
-    suspend fun recognizeOnAndroid(language: String, active: () -> Boolean): String =
-        run(ANDROID_RECOGNIZE,"","",language,active)
+    suspend fun recognizeOnAndroid(
+        language: String,
+        level: (Float) -> Unit = {},
+        active: () -> Boolean
+    ): String = run(ANDROID_RECOGNIZE, "", "", language, active, level = level)
 
     suspend fun play(parts: ReceiveChannel<String>,piperRoot: String?, language: String, voice: String, first: String? = null) {
         val operation = if(piperRoot==null) ANDROID_SPEAK else SPEAK
@@ -128,9 +152,11 @@ internal class NativeSpeechClient(private val context: Context) {
     fun cancelRecording() { recognition?.cancel() }
 
     private suspend fun run(operation: Int, root: String, input: String, language: String = "", active: () -> Boolean = { true },
-                            parts: ReceiveChannel<String>? = null, first: String? = null): String =
+                            parts: ReceiveChannel<String>? = null, first: String? = null,
+                            handsFree: Boolean = false, level: (Float) -> Unit = {}): String =
         withContext(Dispatchers.Main.immediate) {
             val result = CompletableDeferred<String>()
+            val connected = CompletableDeferred<Unit>()
             val recording = operation==RECOGNIZE || operation==ANDROID_RECOGNIZE
             var worker: Messenger? = null
             var finishedBeforeStart = false
@@ -141,6 +167,10 @@ internal class NativeSpeechClient(private val context: Context) {
                 val text = message.data.getString("text").orEmpty()
                 when(message.what) {
                     PART_PLAYED -> { pending=null; acknowledged?.complete(Unit) }
+                    RECORDING_LEVEL -> if (!result.isCompleted) {
+                        val value = message.data.getFloat("level")
+                        if (value.isFinite()) level(value.coerceIn(0f, 1f))
+                    }
                     SUCCESS -> result.complete(text)
                     FAILURE -> result.completeExceptionally(IllegalStateException(text.ifBlank { "Audiofehler." }))
                 }
@@ -148,9 +178,11 @@ internal class NativeSpeechClient(private val context: Context) {
             })
             fun disconnected() {
                 result.completeExceptionally(IllegalStateException("Der lokale Sprachprozess wurde beendet."))
+                connected.complete(Unit)
             }
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                    connected.complete(Unit)
                     if(result.isCompleted) return
                     if(finishedBeforeStart || !active()) {
                         result.complete("")
@@ -161,7 +193,12 @@ internal class NativeSpeechClient(private val context: Context) {
                     try {
                         endpoint.send(Message.obtain(null,operation).apply {
                             replyTo = reply
-                            data = Bundle().apply { putString("root",root); putString("input",input); putString("language",language) }
+                            data = Bundle().apply {
+                                putString("root", root)
+                                putString("input", input)
+                                putString("language", language)
+                                putBoolean("handsFree", handsFree)
+                            }
                         })
                         if(parts!=null) producer=launch {
                             suspend fun playPart(text: String) {
@@ -171,13 +208,20 @@ internal class NativeSpeechClient(private val context: Context) {
                                 endpoint.send(Message.obtain(null,PLAY_PART).apply {
                                     data=Bundle().apply { putString("text",text) }
                                 })
-                                ack.await()
+                                withTimeoutOrNull(120_000L) { ack.await() }
+                                    ?: error("Die Sprachausgabe hat für diesen Abschnitt nicht reagiert.")
                             }
                             try {
                                 if(first!=null) playPart(first)
                                 for(part in parts) playPart(part)
                                 endpoint.send(Message.obtain(null,FINISH_PLAYBACK))
-                            } catch (_: RemoteException) { disconnected() }
+                            } catch (_: RemoteException) {
+                                disconnected()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: IllegalStateException) {
+                                result.completeExceptionally(e)
+                            }
                         }
                     } catch (_: RemoteException) { disconnected() }
                 }
@@ -193,11 +237,13 @@ internal class NativeSpeechClient(private val context: Context) {
                     catch (_: RemoteException) { disconnected() }
             }
             var bound = false
+            var completed = false
             try {
                 bound = context.bindService(Intent(context,NativeSpeechService::class.java),connection,Context.BIND_AUTO_CREATE)
                 check(bound) { "Die lokale Audioverarbeitung konnte nicht gestartet werden." }
-                withTimeoutOrNull(if(recording) 120_000L else 610_000L) { result.await() }
-                    ?: error("Zeitlimit der lokalen Audioverarbeitung erreicht.")
+                withTimeoutOrNull(12_000L) { connected.await() }
+                    ?: error("Der lokale Sprachprozess konnte nicht verbunden werden.")
+                result.await().also { completed = true }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -205,10 +251,9 @@ internal class NativeSpeechClient(private val context: Context) {
                 throw e
             } finally {
                 producer?.cancel()
-                val wasPending = !result.isCompleted || result.isCancelled
                 result.cancel()
                 if(recording) { finish=null; recognition=null }
-                if(wasPending) try { worker?.send(Message.obtain(null,CANCEL)) } catch (_: RemoteException) { }
+                if(!completed) try { worker?.send(Message.obtain(null,CANCEL)) } catch (_: RemoteException) { }
                 if(bound) context.unbindService(connection)
             }
         }

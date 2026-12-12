@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -21,7 +22,7 @@ internal class DeviceSpeech(private val context: Context) {
     private var recognition: SpeechRecognizer? = null
     private var recognitionResult: CompletableDeferred<String>? = null
 
-    suspend fun recognize(language: String, active: () -> Boolean): String = withContext(Dispatchers.Main.immediate) {
+    suspend fun recognize(language: String, level: (Float) -> Unit, active: () -> Boolean): String = withContext(Dispatchers.Main.immediate) {
         if (!active()) return@withContext ""
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             error("Die lokale Android-Spracherkennung benötigt Android 12. Du kannst ein Whisper-ZIP importieren.")
@@ -34,6 +35,7 @@ internal class DeviceSpeech(private val context: Context) {
         recognition = recognizer
         recognitionResult = result
         var partial = ""
+        var lastActivity = SystemClock.elapsedRealtime()
         try {
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle?) {
@@ -42,13 +44,11 @@ internal class DeviceSpeech(private val context: Context) {
                 }
 
                 override fun onError(error: Int) {
-                    if (partial.isNotBlank() && error in setOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         result.complete(partial)
                         return
                     }
                     val message = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            "Keine Sprache erkannt. Tippe auf das Mikrofon und sprich erneut."
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
                             "Offline-Sprache ${Locale.forLanguageTag(language).displayLanguage} fehlt. Installiere sie in den Android-Spracheinstellungen."
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Android hat den Mikrofonzugriff verweigert."
@@ -58,13 +58,22 @@ internal class DeviceSpeech(private val context: Context) {
                 }
 
                 override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBeginningOfSpeech() {
+                    lastActivity = SystemClock.elapsedRealtime()
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (rmsdB > 2f) lastActivity = SystemClock.elapsedRealtime()
+                    level(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+                }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
+                override fun onEndOfSpeech() { level(0f) }
                 override fun onPartialResults(partialResults: Bundle?) {
                     partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()?.takeIf(String::isNotBlank)?.let { partial = it }
+                        ?.firstOrNull()?.takeIf(String::isNotBlank)?.let {
+                            partial = it
+                            lastActivity = SystemClock.elapsedRealtime()
+                        }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
@@ -76,11 +85,19 @@ internal class DeviceSpeech(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2800L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
             })
-            withTimeoutOrNull(90_000) { result.await() } ?: run {
-                recognizer.stopListening()
-                withTimeoutOrNull(2_000) { result.await() } ?: partial
+            val idleLimit = 35_000L
+            while (!result.isCompleted) {
+                val remaining = idleLimit - (SystemClock.elapsedRealtime() - lastActivity)
+                if (remaining <= 0L) {
+                    recognizer.stopListening()
+                    return@withContext withTimeoutOrNull(2_000L) { result.await() } ?: partial
+                }
+                val transcript = withTimeoutOrNull(remaining) { result.await() }
+                if (transcript != null) return@withContext transcript
             }
+            result.await()
         } finally {
+            level(0f)
             recognition = null
             recognitionResult = null
             recognizer.destroy()
