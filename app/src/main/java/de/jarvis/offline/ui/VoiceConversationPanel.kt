@@ -14,7 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -50,6 +51,7 @@ internal fun VoiceConversationPanel(
     listening: Boolean,
     speaking: Boolean,
     level: Float,
+    transcript: String,
     onFinishInput: () -> Unit,
     onEnd: () -> Unit
 ) {
@@ -106,7 +108,7 @@ internal fun VoiceConversationPanel(
                             contentColor = colors.onPrimary
                         )
                     ) {
-                        Icon(Icons.Outlined.Stop, contentDescription = "Aufnahme abschließen und senden")
+                        Icon(Icons.Outlined.ArrowUpward, contentDescription = "Aufnahme senden")
                     }
                 } else {
                     Icon(
@@ -125,7 +127,18 @@ internal fun VoiceConversationPanel(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp
                 )
-                if (listening) Text("Bei einer Pause sende ich.", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                if (listening) {
+                    Text("Tippe auf den Pfeil, wenn du fertig bist.", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                    if (transcript.isNotBlank()) {
+                        Text(
+                            transcript.takeLast(200),
+                            color = colors.onSurface,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
             IconButton(onClick = onEnd) {
                 Icon(Icons.Outlined.Close, contentDescription = "Sprachgespräch beenden")

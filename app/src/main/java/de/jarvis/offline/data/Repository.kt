@@ -56,6 +56,14 @@ class Repository(val context: Context) : java.io.Closeable {
     @Synchronized fun newConversation(title: String = "Neue Unterhaltung"): Long =
         db.insertOrThrow("conversations", null, ContentValues().apply { put("title",title) })
     @Synchronized fun messages(id: Long): List<Message> = db.rawQuery("SELECT id,conversation,role,text,time FROM messages WHERE conversation=? ORDER BY id",arrayOf(id.toString())).use { c -> buildList { while(c.moveToNext()) add(Message(c.getLong(0),c.getLong(1),c.getString(2),c.getString(3),c.getLong(4))) } }
+    @Synchronized internal fun recentMessages(id: Long, limit: Int): List<Message> = db.rawQuery(
+        "SELECT id,conversation,role,text,time FROM messages WHERE conversation=? ORDER BY id DESC LIMIT ?",
+        arrayOf(id.toString(),limit.toString())
+    ).use { cursor ->
+        buildList {
+            while(cursor.moveToNext()) add(Message(cursor.getLong(0),cursor.getLong(1),cursor.getString(2),cursor.getString(3),cursor.getLong(4)))
+        }.asReversed()
+    }
     @Synchronized fun addMessage(conv: Long, role: String, text: String): Long {
         db.beginTransaction(); try {
             val values = ContentValues().apply {

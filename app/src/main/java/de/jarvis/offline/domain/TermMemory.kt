@@ -19,6 +19,9 @@ private val preamble = Regex(
     "(?i)^(?:klar[!,.: ]|gerne[!,.: ]|natürlich[!,.: ]|hier (?:ist|sind|kommt)|ich (?:erkläre|zeige)|" +
         "möchtest du|wenn du möchtest|(?:ich kann|ich weiß).{0,30}nicht|leider|tut mir leid|zusammengefasst)"
 )
+private val instructionsInsteadOfDefinition = Regex(
+    "(?i)^(?:du (?:musst|sollst|kannst)|bereite\\s|zuerst musst|hier (?:sind|ist)|im kalender|deine aufgaben)\\b"
+)
 private val definitionLine = Regex(
     """^([\p{L}\p{N}.][\p{L}\p{N} /+#.()-]{0,69}?)(?:\s*:\s*|\s+(?:bedeutet|bezeichnet|ist|steht für|refers to|means|is)[,:]?\s+)(.{8,})$""",
     RegexOption.IGNORE_CASE
@@ -134,6 +137,17 @@ internal fun conciseTermDefinition(topic: String, text: String): String? {
     val labeled = lines.asSequence().filter { label.containsMatchIn(it) }.mapNotNull(::shortDefinition).firstOrNull()
     if (labeled != null) return labeled
     return lines.asSequence().mapNotNull(::shortDefinition).firstOrNull()
+}
+
+/** Use the explanation of the requested concept, never action lists or an entire chat reply. */
+internal fun studyEntry(request: StudyRequest, text: String): StudyEntry? {
+    val detail = conciseTermDefinition(request.topic, text) ?: return null
+    val description = detail.trim().trimEnd('.', '!', '?')
+    if (instructionsInsteadOfDefinition.containsMatchIn(description)) return null
+    val normalizedTopic = entryKey(request.topic)
+    val definition = entryKey(description).removePrefix("das ").removePrefix("die ").removePrefix("der ")
+    if (definition == normalizedTopic || definition.startsWith("$normalizedTopic bedeutet $normalizedTopic")) return null
+    return StudyEntry(request.topic, detail)
 }
 
 /** Read both compact entries and older records that prefixed a whole Markdown message with the term. */

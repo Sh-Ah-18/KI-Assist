@@ -34,4 +34,57 @@ class TaskIntentTest {
         assertTrue(isOpenTasksQuery("Welche Aufgaben sind offen?"))
         assertTrue(asksDeviceTime("Welches Datum ist heute?"))
     }
+    @Test fun handlesSpokenTaskCommandsAndConcreteIntentions() {
+        val friday = now.minusDays(1)
+        val noisy = "Aufgabe absprechen bitte ich muss morgen Samstag 12 Uhr Mathe lernen"
+        val planned = taskIntent(noisy, friday)
+        assertEquals("Mathe lernen", planned?.task?.title)
+        assertEquals(LocalDateTime.of(2026, 12, 12, 12, 0), planned?.task?.reminder?.local)
+        assertEquals(false, planned?.timingProblem)
+        val conflicting = taskIntent(noisy, now)
+        assertEquals("Mathe lernen", conflicting?.task?.title)
+        assertNull(conflicting?.task?.reminder)
+        assertEquals(true, conflicting?.timingProblem)
+        assertEquals("morgen Bericht schreiben", assistantTask(
+            "sprech mal Punkte ab unter Aufgaben ich muss morgen Bericht schreiben ich muss morgen noch muss ich", friday
+        )?.title)
+        assertEquals("Praktikumsbericht schreiben", assistantTask("Muss noch meinen Praktikumsbericht schreiben.", friday)?.title)
+        assertEquals("TI hochladen", assistantTask("TI muss ich noch hochladen.", friday)?.title)
+    }
+
+    @Test fun resolvesOnlyClearBackwardReferences() {
+        assertEquals(
+            "Praktikum vorbereiten", taskIntent("Das als Aufgabe speichern.", now, "Praktikum vorbereiten")?.task?.title
+        )
+        assertEquals(
+            "TI hochladen", taskIntent("Das muss ich noch machen.", now, "TI hochladen")?.task?.title
+        )
+        assertEquals(emptyList<CapturedTask>(), taskIntent(
+            "Das als Aufgabe speichern.", now, "Was bedeutet Praktikumsvorbereitung?"
+        )?.tasks)
+        assertEquals(emptyList<CapturedTask>(), taskIntent("Das als Aufgabe speichern.", now)?.tasks)
+        assertNull(taskIntent("Was bedeutet Praktikumsvorbereitung?", now))
+        assertNull(taskIntent("Ich muss vielleicht TI hochladen.", now))
+        assertNull(taskIntent("Muss ich TI lernen", now))
+    }
+
+    @Test fun preservesQuestionsAlongsideConcreteTasksAndKeepsVagueTimesUnscheduled() {
+        val mixed = taskIntent(
+            "Ich muss noch TI hochladen und was bedeutet Praktikumsvorbereitung?", now
+        )
+        assertEquals("TI hochladen",mixed?.task?.title)
+        assertEquals("was bedeutet Praktikumsvorbereitung?",mixed?.remainingQuestion)
+        val inverse = taskIntent(
+            "Was bedeutet Praktikumsvorbereitung? Ich muss Bericht schreiben und TI hochladen.", now
+        )
+        assertEquals(listOf("Bericht schreiben","TI hochladen"), inverse?.tasks?.map(CapturedTask::title))
+        assertEquals("Was bedeutet Praktikumsvorbereitung?", inverse?.remainingQuestion)
+        val vague = taskIntent("Ich muss TI morgen gegen zwölf Uhr lernen.", now)
+        assertEquals("TI lernen",vague?.task?.title)
+        assertNull(vague?.task?.reminder)
+        val withDate = taskIntent("Morgen muss ich TI um zwölf Uhr lernen.", now)
+        assertEquals("TI lernen",withDate?.task?.title)
+        assertEquals(LocalDateTime.of(2026, 12, 13, 12, 0), withDate?.task?.reminder?.local)
+    }
+
 }
