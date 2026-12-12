@@ -51,17 +51,18 @@ private val explicitCard = Regex("(?i)^(?:(?:mach(?:e)?|erstell(?:e)?|generier(?
 private val termSaveSuffix = Regex(
     """(?i)(?:[,.]\s*|\s+(?:und|dann)\s+)(?:speicher(?:e|s|'s)?|merk(?:e)?)\b[^.!?]{0,100}\b(?:begriff(?:e|en)?|gedächtnis)\b[^.!?]*$"""
 )
-private val termSavePrefix = Regex("""(?i)^(?:merk(?:e)? dir|speicher(?:e)?) (?:bitte )?den begriff\s+(.+)$""")
+private val termSavePrefix = Regex("""(?i)^(?:merk(?:e)? dir|speicher(?:e)?) (?:bitte )?(?:den )?begriff\s+(.+)$""")
 private val conversationalStart = Regex("""(?i)^(?:(?:ey|jo|hey|jarvis|bitte)[, ]+)+""")
 private val subordinateDefinition = Regex(
     """(?i)^(?:(?:kannst|könntest) du mir (?:bitte )?erklären|erkläre mir)[, :]+was (.+?) (?:bedeutet|heißt|ist)$"""
 )
 private val namedDefinition = Regex("""(?i)^(?:gib mir )?(?:eine )?(?:kurze )?definition (?:von|für) (.+)$""")
+private val translationTerm = Regex("""(?i)^(?:was heißt|wie sagt man|übersetz(?:e)?(?: mir)?)\s+(.+?)\s+(?:auf|ins)\s+(deutsch|englisch)$""")
 private val termWords = Regex("""[.\p{L}\p{N}][\p{L}\p{N} /+#.()-]{0,69}""")
 private val casual = setOf("hallo","hi","hey","danke","danke dir","guten morgen","guten abend","gute nacht","okay","ok","ja","nein","moin","servus","mach weiter","wie geht es dir","und du","bitte","weiter","stopp","los","neu","passiert","heute")
 private val followUp = Regex("(?i)\\b(?:ich|wir|du|das|noch|erkläre|erzähle|gib|was|wie|wann|wo|wer|warum|kannst|could|meine?)\\b")
 
-internal data class StudyRequest(val topic: String, val saveTerm: Boolean, val createCard: Boolean)
+internal data class StudyRequest(val topic: String, val saveTerm: Boolean, val createCard: Boolean, val translationLanguage: String? = null)
 
 internal fun studyRequest(input: String, termMode: Boolean): StudyRequest? {
     val message = input.trim().replace(Regex("\\s+"), " ").trimEnd('?', '.', '!').trim()
@@ -69,14 +70,15 @@ internal fun studyRequest(input: String, termMode: Boolean): StudyRequest? {
     val text = message.replace(termSaveSuffix, "").trim()
     val card = explicitCard.matchEntire(text)?.groupValues?.get(1)
     val save = termSavePrefix.matchEntire(text)?.groupValues?.get(1)
-    val explicit = card ?: save ?: explicitTerm.matchEntire(text)?.groupValues?.get(1)
+    val translation = translationTerm.matchEntire(text)
+    val explicit = card ?: save ?: translation?.groupValues?.get(1) ?: explicitTerm.matchEntire(text)?.groupValues?.get(1)
         ?: subordinateDefinition.matchEntire(text)?.groupValues?.get(1)
         ?: namedDefinition.matchEntire(text)?.groupValues?.get(1)
     val topic = (explicit ?: text).trim(' ', '"', '\'', '„', '“', '”', '«', '»')
     if(!termWords.matches(topic) || !validTermTitle(topic) || topic.lowercase(Locale.ROOT) in casual) return null
     if(topic.split(Regex("\\s+")).size > 5 || followUp.containsMatchIn(topic)) return null
     if(explicit == null && (!termMode || input.trimEnd().endsWith('?') || topic.count { it == ' ' } > 2)) return null
-    return StudyRequest(topic,save != null || text != message,card != null)
+    return StudyRequest(topic,save != null || text != message,card != null,translation?.groupValues?.get(2))
 }
 
 internal fun studyTopic(input: String, termMode: Boolean): String? = studyRequest(input,termMode)?.topic

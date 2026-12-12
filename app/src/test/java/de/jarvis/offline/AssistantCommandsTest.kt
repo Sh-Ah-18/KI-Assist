@@ -17,6 +17,7 @@ class AssistantCommandsTest {
         assertEquals(MemoryCommand("Accountability bedeutet Rechenschaftspflicht","Begriff"),
             memoryCommand("Jarvis, merke dir den Begriff Accountability bedeutet Rechenschaftspflicht"))
         assertEquals(MemoryCommand("ich freitags arbeite","Fakt"),memoryCommand("Merke dir, dass ich freitags arbeite"))
+        assertEquals(MemoryCommand("Ein kurzes Lernquiz für den Zug","Idee"),memoryCommand("Speichere die Idee für später: Ein kurzes Lernquiz für den Zug"))
         assertEquals("Steuer abgeben",taskCommand("Aufgabe hinzufügen: Steuer abgeben"))
         assertEquals(null,taskCommand("Wie füge ich eine Aufgabe hinzu?"))
     }

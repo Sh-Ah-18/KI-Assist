@@ -20,6 +20,8 @@ class ReplyCaptureTest {
         assertEquals(StudyRequest("resilient",saveTerm=true,createCard=false),request)
         assertEquals(StudyRequest("API",saveTerm=false,createCard=false),studyRequest("Kannst du mir erklären, was API bedeutet?",false))
         assertEquals(StudyRequest("C++",saveTerm=false,createCard=true),studyRequest("Mach mir eine Lernkarte zu C++",false))
+        assertEquals(StudyRequest("Zuverlässigkeit",saveTerm=false,createCard=false,translationLanguage="Englisch"),
+            studyRequest("Was heißt Zuverlässigkeit auf Englisch?",false))
         assertNull(studyRequest("Was muss ich bis Montag vorbereiten?",false))
     }
 

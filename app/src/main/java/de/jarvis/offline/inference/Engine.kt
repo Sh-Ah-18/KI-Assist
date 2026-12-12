@@ -8,7 +8,7 @@ import java.util.Locale
 
 object NativeBridge {
     init { System.loadLibrary("jarvis") }
-    external fun load(path: String, context: Int, threads: Int): Long
+    external fun load(path: String, context: Int, threads: Int, loadStats: LongArray): Long
     external fun unload(handle: Long)
     external fun setThreads(handle: Long, threads: Int)
     external fun resetCancel()
@@ -20,6 +20,7 @@ object NativeBridge {
         temperature: Float,
         limit: Int,
         fastPrompt: Boolean,
+        grammar: String?,
         promptStats: IntArray,
         callback: TokenCallback
     ): Int
@@ -35,6 +36,8 @@ enum class GenerationEnd {
 }
 
 data class GenerationResult(val text: String, val end: GenerationEnd)
+
+data class ModelLoadStats(val modelMillis: Long, val setupMillis: Long)
 
 data class PromptStats(val promptTokens: Int, val reusedTokens: Int, val elapsedMillis: Long) {
     val evaluatedTokens: Int get() = promptTokens - reusedTokens
@@ -73,7 +76,9 @@ class Engine {
         fastPrompt: Boolean = false,
         turnContext: String = "",
         inputOverride: String? = null,
+        grammar: String? = null,
         onPreparing: (Boolean) -> Unit = {},
+        onLoadStats: (ModelLoadStats) -> Unit = {},
         onPrompt: () -> Unit = {},
         onPromptStats: (PromptStats) -> Unit = {},
         onText: (String) -> Unit
@@ -89,8 +94,9 @@ class Engine {
             handle = 0L
             config = null
             activeThreads = 0
+            val loadStats = LongArray(2)
             try {
-                handle = NativeBridge.load(path, context, threads)
+                handle = NativeBridge.load(path, context, threads, loadStats)
                 check(handle != 0L)
                 config = key
                 activeThreads = threads
@@ -98,6 +104,7 @@ class Engine {
                 if (stopped) return@withLock GenerationResult("", GenerationEnd.CANCELLED)
                 throw e
             }
+            onLoadStats(ModelLoadStats(loadStats[0], loadStats[1]))
         }
         if (stopped) return@withLock GenerationResult("", GenerationEnd.CANCELLED)
         if (activeThreads != threads) {
@@ -120,7 +127,7 @@ class Engine {
                 onPromptStats(PromptStats(stats[0], stats[1], stats[2].toLong()))
             }
         }
-        val nativeEnd = NativeBridge.generate(handle, roles, texts, temperature, maxTokens, fastPrompt, stats) callback@ { piece ->
+        val nativeEnd = NativeBridge.generate(handle, roles, texts, temperature, maxTokens, fastPrompt, grammar, stats) callback@ { piece ->
             if (stopped) return@callback false
             publishStats()
             bytes.write(piece)
@@ -128,14 +135,14 @@ class Engine {
             if (lastUpdate?.let { now - it >= 50_000_000L } != false) {
                 lastUpdate = now
                 val text = bytes.toString("UTF-8").trimEnd('\uFFFD')
-                repetitionAt = repetitionStart(text)
+                if (grammar == null) repetitionAt = repetitionStart(text)
                 if (repetitionAt == null) onText(text)
             }
             repetitionAt == null
         }
         publishStats()
         val raw = bytes.toString("UTF-8").trimEnd('\uFFFD')
-        val loop = repetitionAt ?: repetitionStart(raw)
+        val loop = if (grammar == null) repetitionAt ?: repetitionStart(raw) else null
         val end = when {
             stopped || nativeEnd == 2 -> GenerationEnd.CANCELLED
             loop != null -> GenerationEnd.REPETITION

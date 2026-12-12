@@ -2,8 +2,33 @@ package de.jarvis.offline.domain
 
 import java.text.BreakIterator
 import java.util.Locale
+import org.json.JSONObject
 
-internal data class StudyEntry(val topic: String, val explanation: String)
+internal data class StudyEntry(val topic: String, val explanation: String, val translation: String? = null)
+
+private const val termFormat = "jarvis-term-1"
+
+internal fun StudyEntry.storageText(): String = JSONObject()
+    .put("format",termFormat)
+    .put("topic",topic.trim())
+    .put("explanation",explanation.trim())
+    .apply { translation?.trim()?.takeIf(String::isNotBlank)?.let { put("translation",it) } }
+    .toString()
+
+internal fun StudyEntry.displayDefinition(): String = buildString {
+    append("**$topic**\n\n$explanation")
+    translation?.takeIf(String::isNotBlank)?.let { append("\n\n**Übersetzung**\n$it") }
+}
+
+private fun structuredTerm(text: String): StudyEntry? {
+    if(!text.trimStart().startsWith('{')) return null
+    val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+    if(json.optString("format") != termFormat) return null
+    val topic = (json.opt("topic") as? String)?.trim().orEmpty()
+    val explanation = (json.opt("explanation") as? String)?.trim().orEmpty()
+    if(topic.isBlank() || explanation.isBlank()) return null
+    return StudyEntry(topic,explanation,(json.opt("translation") as? String)?.trim()?.takeIf(String::isNotBlank))
+}
 
 private val termTitle = Regex("[.\\p{L}\\p{N}][\\p{L}\\p{N} /+#.()-]{0,69}")
 private val genericTopics = setOf(
@@ -14,6 +39,10 @@ private val genericTopics = setOf(
 )
 private val topicSentence = Regex("(?i)^(?:ich|du|wir|sie|man|dies|das|es|hier|ein beispiel)\\b")
 private val label = Regex("(?i)^(?:definition|erklärung|bedeutung|deutsch|kurz erklärt)\\s*:\\s*")
+private val translationLabels = setOf("übersetzung", "translation")
+private val englishLabels = setOf("englisch", "english", "auf englisch")
+private val germanLabels = setOf("deutsch", "german", "auf deutsch")
+private val translationColumn = translationLabels + englishLabels + germanLabels
 private val example = Regex("(?i)^(?:z\\.\\s*b\\.|zum beispiel|beispiel(?:e|satz)?(?:\\s|:|$)|example(?:s|:|$)|for example)")
 private val preamble = Regex(
     "(?i)^(?:klar[!,.: ]|gerne[!,.: ]|natürlich[!,.: ]|hier (?:ist|sind|kommt)|ich (?:erkläre|zeige)|" +
@@ -85,6 +114,25 @@ private fun termLine(text: String): StudyEntry? {
     return shortDefinition(match.groupValues[2])?.let { StudyEntry(topic, it) }
 }
 
+private fun translationText(text: String, topic: String, explanation: String): String? {
+    val value = text.trim().trim('„', '“', '”', '"', '`').trim()
+    return value.takeIf { it.length in 1..160 && it.any(Char::isLetter) &&
+        entryKey(it) != entryKey(topic) && entryKey(it) != entryKey(explanation) }
+}
+
+private fun labeledTranslation(text: String, topic: String, explanation: String, language: String? = null): String? {
+    val preferredLabels = when(language?.lowercase(Locale.ROOT)) {
+        "englisch", "english" -> englishLabels
+        "deutsch", "german" -> germanLabels
+        else -> englishLabels + germanLabels
+    }
+    return proseLines(visibleReply(text)).mapNotNull { line ->
+        val name = entryKey(line.substringBefore(':'))
+        if(name !in translationLabels && name !in preferredLabels) null
+        else translationText(line.substringAfter(':', ""),topic,explanation)
+    }.firstOrNull()
+}
+
 private val termColumn = setOf("begriff", "wort", "term", "concept")
 private val meaningColumn = setOf("definition", "bedeutung", "erklärung", "meaning", "description", "beschreibung")
 private val tableCellBreak = Regex("""(?<!\\)\|""")
@@ -110,6 +158,7 @@ private fun tabularTerms(text: String): Sequence<StudyEntry> = sequence {
         val divider = tableCells(lines[i + 1])
         val termIndex = header.indexOfFirst { it in termColumn }
         val meaningIndex = header.indexOfFirst { it in meaningColumn }
+        val translationIndex = header.indexOfFirst { it in translationColumn }
         if (termIndex < 0 || meaningIndex < 0 || header.size != divider.size || !divider.all(dividerCell::matches)) {
             i++
             continue
@@ -119,7 +168,8 @@ private fun tabularTerms(text: String): Sequence<StudyEntry> = sequence {
             val row = tableCells(lines[i++])
             val topic = row.getOrNull(termIndex) ?: continue
             val explanation = row.getOrNull(meaningIndex)?.let(::shortDefinition) ?: continue
-            if (validTermTitle(topic)) yield(StudyEntry(topic, explanation))
+            val translation = row.getOrNull(translationIndex)?.let { translationText(it,topic,explanation) }
+            if (validTermTitle(topic)) yield(StudyEntry(topic, explanation,translation))
         }
     }
 }
@@ -136,7 +186,8 @@ internal fun conciseTermDefinition(topic: String, text: String): String? {
     if (direct != null) return direct.explanation
     val labeled = lines.asSequence().filter { label.containsMatchIn(it) }.mapNotNull(::shortDefinition).firstOrNull()
     if (labeled != null) return labeled
-    return lines.asSequence().mapNotNull(::shortDefinition).firstOrNull()
+    return lines.asSequence().filterNot { entryKey(it.substringBefore(':')) in translationColumn }
+        .mapNotNull(::shortDefinition).firstOrNull()
 }
 
 /** Use the explanation of the requested concept, never action lists or an entire chat reply. */
@@ -147,17 +198,29 @@ internal fun studyEntry(request: StudyRequest, text: String): StudyEntry? {
     val normalizedTopic = entryKey(request.topic)
     val definition = entryKey(description).removePrefix("das ").removePrefix("die ").removePrefix("der ")
     if (definition == normalizedTopic || definition.startsWith("$normalizedTopic bedeutet $normalizedTopic")) return null
-    return StudyEntry(request.topic, detail)
+    val translation = explainedTerms(text).firstOrNull { entryKey(it.topic) == normalizedTopic }?.translation
+        ?: labeledTranslation(text,request.topic,detail,request.translationLanguage)
+    return StudyEntry(request.topic,detail,translation)
+}
+
+private fun legacyTerm(topic: String, text: String): StudyEntry? {
+    val definition = conciseTermDefinition(topic,text) ?: proseLines(text).singleOrNull()?.let { line ->
+        label.replaceFirst(line, "").takeIf { it.any(Char::isLetterOrDigit) &&
+            !example.containsMatchIn(it) && !preamble.containsMatchIn(it) &&
+            entryKey(it.substringBefore(':')) !in translationColumn }
+    } ?: return null
+    return StudyEntry(topic,definition,labeledTranslation(text,topic,definition))
 }
 
 /** Read both compact entries and older records that prefixed a whole Markdown message with the term. */
 internal fun savedTerm(text: String): StudyEntry? {
+    structuredTerm(text)?.let { return it }
     val firstLine = visibleReply(text).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
     val heading = plainLine(firstLine)
     val topic = plainLine(heading.substringBefore(':')).trim()
     if (':' in heading && validTermTitle(topic)) {
         val detail = visibleReply(text).substringAfter(':').trim()
-        return conciseTermDefinition(topic, detail)?.let { StudyEntry(topic, it) }
+        return legacyTerm(topic,detail)
     }
     val decorated = firstLine.trim()
     val separateTitle = decorated.startsWith('#') ||
@@ -166,7 +229,10 @@ internal fun savedTerm(text: String): StudyEntry? {
     val firstTopic = topic.substringBefore(" – ").substringBefore(" — ").trim()
     if (separateTitle && validTermTitle(firstTopic)) {
         val body = visibleReply(text).substringAfter('\n', "").trim()
-        return conciseTermDefinition(firstTopic,body)?.let { StudyEntry(firstTopic,it) }
+        return legacyTerm(firstTopic,body)
     }
-    return explainedTerms(text).firstOrNull()
+    return explainedTerms(text).firstOrNull()?.let { entry ->
+        if(entry.translation != null) entry
+        else entry.copy(translation=labeledTranslation(text,entry.topic,entry.explanation))
+    }
 }

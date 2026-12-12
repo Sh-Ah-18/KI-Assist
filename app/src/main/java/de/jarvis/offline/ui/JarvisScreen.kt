@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.jarvis.offline.domain.*
 import de.jarvis.offline.reminders.Reminders
@@ -61,6 +62,15 @@ private val shape=RoundedCornerShape(20.dp)
         var taskFromChat by remember { mutableStateOf<CapturedTask?>(null) }
         var action by remember { mutableStateOf("") }
         var exportConversation by remember { mutableStateOf<Long?>(null) }
+        val savedTerms = remember(s.memories) {
+            s.memories.asSequence().filter { it.kind.startsWith("Begriff",true) }
+                .mapNotNull { savedTerm(it.text) }.distinctBy { entryKey(it.topic) }.toList()
+        }
+        var termQuiz by remember { mutableStateOf<List<StudyEntry>>(emptyList()) }
+        fun testTerms() {
+            termQuiz = savedTerms.shuffled().take(10)
+            if(termQuiz.isNotEmpty()) dialog = "termQuiz"
+        }
         val context=LocalContext.current
         val backupPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::restoreBackup) }
         val modelPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importModel) }
@@ -85,6 +95,21 @@ private val shape=RoundedCornerShape(20.dp)
                 requestVoiceConversation -> openVoiceConversation()
                 else -> vm.record()
             }
+        }
+        val wakeMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) vm.setWakeEnabled(true) else vm.notice("Mikrofonzugriff für „Hey Jarvis“ wurde nicht erlaubt.")
+        }
+        fun toggleWake(enabled: Boolean) {
+            if (!enabled || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                vm.setWakeEnabled(enabled)
+            } else {
+                wakeMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        val chatVisible = tab == 0 && dialog == null
+        LifecycleResumeEffect(chatVisible) {
+            vm.setWakeChatVisible(chatVisible)
+            onPauseOrDispose { vm.setWakeChatVisible(false) }
         }
         fun startMic(conversation: Boolean = false) {
             if(s.recording && !conversation) {
@@ -151,6 +176,7 @@ private val shape=RoundedCornerShape(20.dp)
                         },
                         onAction = { text -> editingTask = null; action = text; dialog = "task" },
                         onModel = { tab = 5 },
+                        onWake = ::toggleWake,
                         onTaskFromMessage = { message ->
                             val now = ZonedDateTime.now()
                             val sentAt = Instant.ofEpochMilli(message.time).atZone(now.zone)
@@ -160,10 +186,14 @@ private val shape=RoundedCornerShape(20.dp)
                             dialog = "taskFromChat"
                         }
                     )
-                    1 -> MemoryScreen(s,vm,onOpenChat={id -> vm.selectChat(id);tab=0},onAdd={kind -> memory=null;memoryKind=kind;source=null;action="";dialog="memory"},onEdit={memory=it;memoryKind=it.kind;source=it.source;action=it.text;dialog="memory"})
+                    1 -> MemoryScreen(s,vm,onOpenChat={id -> vm.selectChat(id);tab=0},
+                        onAdd={kind -> memory=null;memoryKind=kind;source=null;action="";dialog="memory"},
+                        onEdit={memory=it;memoryKind=it.kind;source=it.source;action=it.text;dialog="memory"},
+                        onTestTerms=if(savedTerms.isNotEmpty()) ::testTerms else null)
                     2 -> TasksScreen(s,vm,onAdd={editingTask=null;action="";dialog="task"},onEdit={t -> editingTask=t; action="";dialog="task"},onCalendar={dialog="calendar"},onNotify={if(Build.VERSION.SDK_INT>=33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else vm.notice("Benachrichtigungen sind in den Android-Einstellungen verwaltbar")},onExact={if(Build.VERSION.SDK_INT>=31) context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${context.packageName}")))})
                     3 -> LibraryScreen(s,vm,onImport={documentPicker.launch(arrayOf("application/pdf","text/plain"))})
-                    4 -> LearningScreen(s,vm,onAdd={dialog="card"},onChat={vm.mode("Lernen");tab=0})
+                    4 -> LearningScreen(s,vm,termCount=savedTerms.size,onTestTerms=::testTerms,
+                        onAdd={dialog="card"},onChat={vm.mode("Lernen");tab=0})
                     5 -> SettingsScreen(s,vm,onModel={modelPicker.launch(arrayOf("*/*"))},onSpeech={kind -> speechKind=kind; speechPicker.launch(arrayOf("*/*"))},onExport={requestExport(null)},onRestore={backupPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))},onDelete={dialog="wipe"},onHelp={dialog="help"},onLicenses={dialog="licenses"})
                 }
             }
@@ -177,7 +207,10 @@ private val shape=RoundedCornerShape(20.dp)
                 } }
             }},confirmButton={TextButton(onClick={vm.newChat();dialog=null},enabled=!s.busy){Text("Neues Gespräch")}},dismissButton={TextButton(onClick={dialog=null}){Text("Schließen")}})
             "deleteChat" -> Confirm("Gespräch löschen?","Der Chat wird aus dem lokalen Archiv entfernt. Bereits gespeicherte Gedächtniseinträge bleiben erhalten.",onDismiss={dialog=null}) { vm.deleteChat(action.toLong());dialog=null }
-            "memory" -> MemoryDialog(action,memoryKind,source,onDismiss={dialog=null}) { text,kind -> vm.saveMemory(text,kind,source,memory?.id); dialog=null }
+            "memory" -> MemoryDialog(action,memoryKind,source,editing=memory!=null,onDismiss={dialog=null}) { text,kind ->
+                vm.saveMemory(text,kind,source,memory?.id)
+                dialog=null
+            }
             "task" -> TaskDialog(action,onDismiss={dialog=null},existing=editingTask) { title,reminder,category ->
                 vm.addTask(title,reminder,category,editingTask?.id)
                 dialog=null
@@ -191,6 +224,14 @@ private val shape=RoundedCornerShape(20.dp)
                 calendarPicker.launch(arrayOf("*/*"))
             }
             "card" -> CardDialog(onDismiss={dialog=null}) { q,a -> vm.addCard(q,a);dialog=null }
+            "termQuiz" -> {
+                val questions = remember(termQuiz) { termQuiz.map { term ->
+                    val answer = listOfNotNull(term.explanation,term.translation?.let { "**Übersetzung**\n$it" })
+                        .joinToString("\n\n")
+                    "Was bedeutet ${term.topic}?" to answer
+                } }
+                LearningQuiz(questions,onClose={dialog=null;termQuiz=emptyList()})
+            }
             "export" -> Confirm("Unverschlüsselter Export","Die JSON-Datei enthält private Inhalte im Klartext. Wähle einen sicheren lokalen Speicherort. Das vollständige Exportformat enthält Chats, Gedächtnis, Aufgaben, Karten und Dokumenttext; keine Modelle oder Datenbankschlüssel.",onDismiss={dialog=null},label="Speicherort wählen") { dialog=null; exportPicker.launch("JARVIS-${LocalDate.now()}.json") }
             "wipe" -> Confirm("Alle lokalen Inhalte löschen?","Chats, Gedächtnis, Aufgaben, Lernkarten, Dokumenttexte und importierte Modelle werden aus dieser App gelöscht. Bereits exportierte Dateien bleiben bestehen.",onDismiss={dialog=null}) { vm.wipe();dialog=null }
             "licenses" -> {
@@ -223,6 +264,7 @@ private val shape=RoundedCornerShape(20.dp)
     onMemory: (Message) -> Unit,
     onAction: (String) -> Unit,
     onModel: () -> Unit,
+    onWake: (Boolean) -> Unit,
     onTaskFromMessage: (Message) -> Unit
 ) {
     val list=rememberLazyListState()
@@ -236,6 +278,21 @@ private val shape=RoundedCornerShape(20.dp)
             }
             IconButton(onClick=onHistory){Icon(Icons.Outlined.History,"Gesprächsarchiv")}
             IconButton(onClick=vm::newChat,enabled=!s.busy){Icon(Icons.Outlined.Add,"Neues Gespräch")}
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FilterChip(
+                selected = s.wakeEnabled,
+                onClick = { onWake(!s.wakeEnabled) },
+                leadingIcon = { Icon(Icons.Outlined.Mic, null, modifier = Modifier.size(16.dp)) },
+                label = { Text(if (s.wakeEnabled) "Hey Jarvis" else "Hey Jarvis aktivieren", fontSize = 12.sp) }
+            )
+            if (s.wakeEnabled) {
+                Text(if (s.wakeListening) "Hört im Chat zu" else "Zuhören pausiert", fontSize = 11.sp, color = muted)
+            }
         }
         LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             if(s.messages.isEmpty()) item {
@@ -315,11 +372,14 @@ private val shape=RoundedCornerShape(20.dp)
         }
     }
 }
-@Composable private fun MemoryScreen(s: UiState,vm: JarvisViewModel,onOpenChat: (Long)->Unit,onAdd: (String)->Unit,onEdit: (Memory)->Unit) {
+@Composable private fun MemoryScreen(s: UiState,vm: JarvisViewModel,onOpenChat: (Long)->Unit,onAdd: (String)->Unit,onEdit: (Memory)->Unit,onTestTerms: (() -> Unit)?) {
     var section by rememberSaveable { mutableStateOf("Persönlich") }
     var query by rememberSaveable { mutableStateOf("") }
     val termsOnly=section=="Begriffe"
-    val entries=s.memories.filter { it.kind.startsWith("Begriff",true)==termsOnly }
+    val entries=remember(s.memories,termsOnly) {
+        s.memories.filter { it.kind.startsWith("Begriff",true)==termsOnly }
+            .map { it to if(termsOnly) savedTerm(it.text) else null }
+    }
     Page("Gedächtnis","") {
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             for(label in listOf("Persönlich","Begriffe")) {
@@ -332,13 +392,12 @@ private val shape=RoundedCornerShape(20.dp)
             Icon(Icons.Outlined.Add,null)
             Text(if(termsOnly) "Begriff hinzufügen" else "Eintrag hinzufügen")
         }
-        val results=entries.filter {
-            val term=if(termsOnly) savedTerm(it.text) else null
-            val shown=if(term==null) compactFact(it.text) else "${term.topic} ${term.explanation}"
-            shown.contains(query,true)
+        if(termsOnly && onTestTerms!=null) OutlinedButton(onClick=onTestTerms) { Text("Begriffe testen") }
+        val results=entries.filter { (memory,term) ->
+            if(term==null) compactFact(memory.text).contains(query,true)
+            else listOfNotNull(term.topic,term.explanation,term.translation).any { it.contains(query,true) }
         }
-        for(memory in results) {
-            val term=if(termsOnly) savedTerm(memory.text) else null
+        for((memory,term) in results) {
             val personal=if(termsOnly) memory.text else compactFact(memory.text)
             val split=personal.indexOf(':')
             val heading=term?.topic ?: if(!termsOnly && split in 1..35) personal.substring(0,split).trim() else memory.kind
@@ -350,7 +409,16 @@ private val shape=RoundedCornerShape(20.dp)
             Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text(heading,fontWeight=FontWeight.SemiBold,fontSize=17.sp,color=blue)
-                    FormattedReply(detail)
+                    Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        if(termsOnly) Text("Erklärung",fontSize=12.sp,color=muted)
+                        FormattedReply(detail)
+                    }
+                    term?.translation?.let { translation ->
+                        Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            Text("Übersetzung",fontSize=12.sp,color=muted)
+                            Text(translation)
+                        }
+                    }
                     if(memory.source!=null) Text("Aus einem Chat",fontSize=11.sp,color=muted)
                     Row {
                         TextButton(onClick={onEdit(memory)},enabled=!s.busy){Text("Bearbeiten")}
@@ -400,16 +468,32 @@ private val shape=RoundedCornerShape(20.dp)
         s.sources.forEach { InfoCard(it.citation,it.text,Icons.Outlined.FormatQuote) }
     }
 }
-@Composable private fun LearningScreen(s: UiState,vm: JarvisViewModel,onAdd: ()->Unit,onChat: ()->Unit) {
-    Page("Lernen","Active Recall und Wiederholungen. Die Bewertung deiner Lernkarten ist eine Selbstbewertung, kein objektiver Leistungsnachweis.") {
+@Composable private fun LearningScreen(s: UiState,vm: JarvisViewModel,termCount: Int,onTestTerms: ()->Unit,onAdd: ()->Unit,onChat: ()->Unit) {
+    Page("Lernen","") {
+        Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("Begriffe",fontSize=19.sp,fontWeight=FontWeight.Medium)
+                val summary=when(termCount) {
+                    0 -> "Speichere zuerst einen Begriff im Gedächtnis."
+                    1 -> "1 gespeicherter Begriff"
+                    else -> "$termCount gespeicherte Begriffe"
+                }
+                Text(summary,fontSize=13.sp,color=muted)
+                Button(onClick=onTestTerms,enabled=termCount>0) { Text("Begriffe testen") }
+            }
+        }
+        Text("Lernkarten",fontSize=19.sp,fontWeight=FontWeight.Medium)
         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) { Button(onClick=onChat){Text("Lernassistent")};OutlinedButton(onClick=onAdd,enabled=!s.busy){Text("Neue Karte")} }
         val due=s.cards.count { it.due<=System.currentTimeMillis() }
         var quiz by remember { mutableStateOf<List<Card>?>(null) }
         OutlinedButton(onClick={
             val dueCards=s.cards.filter { it.due<=System.currentTimeMillis() }
             quiz=(dueCards.ifEmpty { s.cards }).shuffled().take(10)
-        },enabled=s.cards.isNotEmpty()&&!s.busy) { Text("Begriffe testen") }
-        quiz?.let { cards -> LearningQuiz(cards,vm,s.busy,onClose={quiz=null}) }
+        },enabled=s.cards.isNotEmpty()&&!s.busy) { Text("Lernkarten testen") }
+        quiz?.let { cards ->
+            val questions=remember(cards) { cards.map { it.question to it.answer } }
+            LearningQuiz(questions,busy=s.busy,onReview={index,known -> vm.review(cards[index],known)},onClose={quiz=null})
+        }
         InfoCard("$due Karten fällig · ${s.cards.size} insgesamt","Wiederholung nach 1, 3, 7, 14 und 30 Tagen. Bei einer Wissenslücke beginnt die Karte erneut.",Icons.Outlined.School)
         s.cards.forEach { card -> var reveal by remember(card.id,card.due) { mutableStateOf(false) }
             Surface(color=panel,shape=shape,modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -422,24 +506,29 @@ private val shape=RoundedCornerShape(20.dp)
         }
     }
 }
-@Composable private fun LearningQuiz(cards: List<Card>,vm: JarvisViewModel,busy: Boolean,onClose: ()->Unit) {
-    var index by remember(cards) { mutableIntStateOf(0) }
-    var known by remember(cards) { mutableIntStateOf(0) }
-    var answer by remember(cards,index) { mutableStateOf("") }
-    var revealed by remember(cards,index) { mutableStateOf(false) }
-    val card=cards.getOrNull(index)
+@Composable private fun LearningQuiz(
+    questions: List<Pair<String,String>>,
+    busy: Boolean=false,
+    onReview: (Int,Boolean)->Unit={ _,_ -> },
+    onClose: ()->Unit
+) {
+    var index by remember(questions) { mutableIntStateOf(0) }
+    var known by remember(questions) { mutableIntStateOf(0) }
+    var answer by remember(questions,index) { mutableStateOf("") }
+    var revealed by remember(questions,index) { mutableStateOf(false) }
+    val question=questions.getOrNull(index)
     AlertDialog(
         onDismissRequest=onClose,
-        title={Text(if(card==null) "Test abgeschlossen" else "Frage ${index+1} von ${cards.size}")},
+        title={Text(if(question==null) "Test abgeschlossen" else "Frage ${index+1} von ${questions.size}")},
         text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                if(card==null) Text("$known von ${cards.size} gewusst")
+                if(question==null) Text("$known von ${questions.size} gewusst")
                 else {
-                    Text(card.question,fontWeight=FontWeight.SemiBold)
+                    Text(question.first,fontWeight=FontWeight.SemiBold)
                     OutlinedTextField(answer,{answer=it},label={Text("Deine Antwort")},minLines=2,enabled=!revealed)
                     if(revealed) {
                         Text("Gespeicherte Antwort",fontWeight=FontWeight.SemiBold)
-                        FormattedReply(card.answer)
+                        FormattedReply(question.second)
                         Text("Vergleiche deine Antwort und bewerte dich selbst.",fontSize=12.sp,color=muted)
                     }
                 }
@@ -447,14 +536,14 @@ private val shape=RoundedCornerShape(20.dp)
         },
         confirmButton={
             when {
-                card==null -> TextButton(onClick=onClose){Text("Fertig")}
+                question==null -> TextButton(onClick=onClose){Text("Fertig")}
                 !revealed -> TextButton(onClick={revealed=true}){Text("Antwort vergleichen")}
-                else -> TextButton(enabled=!busy,onClick={known++;index++;vm.review(card,true)}){Text("Gewusst")}
+                else -> TextButton(enabled=!busy,onClick={onReview(index,true);known++;index++}){Text("Gewusst")}
             }
         },
         dismissButton={
-            if(card!=null && revealed) TextButton(enabled=!busy,onClick={index++;vm.review(card,false)}) { Text("Noch üben") }
-            else if(card!=null) TextButton(onClick=onClose){Text("Beenden")}
+            if(question!=null && revealed) TextButton(enabled=!busy,onClick={onReview(index,false);index++}) { Text("Noch üben") }
+            else if(question!=null) TextButton(onClick=onClose){Text("Beenden")}
         }
     )
 }
@@ -473,9 +562,16 @@ private val shape=RoundedCornerShape(20.dp)
         Row(verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Schnelle Antworten",fontSize=14.sp)
-                Text("Kürzerer Gesprächskontext",fontSize=12.sp,color=muted)
+                Text("Weniger Eingabetokens und kürzere Datenauszüge",fontSize=12.sp,color=muted)
             }
             Switch(checked=s.quickMode,onCheckedChange=vm::quickMode,enabled=!s.busy)
+        }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Chatverlauf als Kontext verwenden",fontSize=14.sp)
+                Text("Gespeichertes Gedächtnis kann JARVIS immer abrufen.",fontSize=12.sp,color=muted)
+            }
+            Switch(checked=s.chatContext,onCheckedChange=vm::chatContext,enabled=!s.busy)
         }
         TextButton(enabled=!s.busy,onClick={vm.saveSettings(2048,4,0.65f,256,s.system)}) { Text("Startwerte für kurze Wartezeit setzen") }
         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -547,14 +643,24 @@ private val shape=RoundedCornerShape(20.dp)
 @Composable private fun Confirm(title: String,text: String,onDismiss: ()->Unit,label: String="Löschen",confirm: ()->Unit) {
     AlertDialog(onDismissRequest=onDismiss,title={Text(title)},text={Text(text)},confirmButton={TextButton(onClick=confirm){Text(label)}},dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}})
 }
-@Composable private fun MemoryDialog(initial: String,initialKind: String,source: Long?,onDismiss: ()->Unit,onSave: (String,String)->Unit) {
+@Composable private fun MemoryDialog(initial: String,initialKind: String,source: Long?,editing: Boolean,onDismiss: ()->Unit,onSave: (String,String)->Unit) {
+    val initiallyTerm=initialKind.startsWith("Begriff",true)
     val existingTerm=remember(initial) { savedTerm(initial) }
-    var personal by remember(initial) { mutableStateOf(compactFact(initial)) }
+    var personal by remember(initial,initiallyTerm) {
+        mutableStateOf(if(initiallyTerm) existingTerm?.explanation ?: compactFact(initial) else compactFact(initial))
+    }
     var topic by remember(initial) { mutableStateOf(existingTerm?.topic.orEmpty()) }
-    var definition by remember(initial) { mutableStateOf(existingTerm?.explanation.orEmpty()) }
-    var term by remember(initialKind) { mutableStateOf(initialKind.startsWith("Begriff",true)) }
+    var definition by remember(initial) { mutableStateOf(existingTerm?.explanation ?: if(editing && initiallyTerm) initial else "") }
+    var translation by remember(initial) { mutableStateOf(existingTerm?.translation.orEmpty()) }
+    var term by remember(initialKind) { mutableStateOf(initiallyTerm) }
+    val title=when {
+        term && editing -> "Begriff bearbeiten"
+        term -> "Begriff hinzufügen"
+        editing -> "Eintrag bearbeiten"
+        else -> "Eintrag hinzufügen"
+    }
     AlertDialog(
-        onDismissRequest=onDismiss,title={Text(if(term) "Begriff bearbeiten" else "Gedächtnis bearbeiten")},
+        onDismissRequest=onDismiss,title={Text(title)},
         text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -562,8 +668,9 @@ private val shape=RoundedCornerShape(20.dp)
                     FilterChip(term,onClick={term=true},label={Text("Begriff")})
                 }
                 if(term) {
-                    OutlinedTextField(topic,{topic=it},label={Text("Begriff")},singleLine=true)
-                    OutlinedTextField(definition,{definition=it},label={Text("Kurze Erklärung")},minLines=2,maxLines=6)
+                    OutlinedTextField(topic,{topic=it},label={Text("Begriff")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    OutlinedTextField(definition,{definition=it},label={Text("Kurze Erklärung")},minLines=2,maxLines=6,modifier=Modifier.fillMaxWidth())
+                    OutlinedTextField(translation,{translation=it},label={Text("Übersetzung (optional)")},maxLines=3,modifier=Modifier.fillMaxWidth())
                     if(definition.isBlank() && topic.isNotBlank() && initial.isNotBlank()) {
                         val suggestion=remember(initial,topic) { conciseTermDefinition(topic,initial) }
                         if(suggestion!=null) TextButton(onClick={definition=suggestion}) { Text("Definition aus der Antwort übernehmen") }
@@ -574,8 +681,8 @@ private val shape=RoundedCornerShape(20.dp)
         },
         confirmButton={
             TextButton(enabled=if(term) topic.isNotBlank()&&definition.isNotBlank() else personal.isNotBlank(),onClick={
-                if(term) onSave("${topic.trim()}: ${definition.trim()}","Begriff")
-                else onSave(compactFact(personal),if(initialKind.startsWith("Begriff",true)) "Fakt" else initialKind)
+                if(term) onSave(StudyEntry(topic,definition,translation).storageText(),"Begriff")
+                else onSave(compactFact(personal),if(initiallyTerm) "Fakt" else initialKind)
             }) { Text("Speichern") }
         },
         dismissButton={TextButton(onClick=onDismiss){Text("Abbrechen")}}
