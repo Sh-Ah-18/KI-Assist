@@ -181,6 +181,8 @@ private fun memoryKeys(text: String): Set<String> = indexWords.findAll(text.lowe
             word.startsWith("beruf") || word.startsWith("arbeit") || word in setOf("job", "work") -> "beruf"
             word.startsWith("heiß") || word in setOf("name", "namen", "vorname") -> "name"
             word.startsWith("geburt") || word == "birthday" -> "geburtstag"
+            word.startsWith("hobb") || word.startsWith("interess") || word in setOf("freizeit", "interests") -> "hobbys"
+            word.startsWith("vorlieb") || word.startsWith("bevorzug") || word in setOf("mag", "liebe", "prefer") -> "vorlieben"
             word.length >= 7 -> word.removeSuffix("en").removeSuffix("er").removeSuffix("e")
             else -> word
         }
@@ -191,8 +193,9 @@ internal fun relevantMemories(input: String, memories: List<Memory>, limit: Int)
     val query = memoryKeys(input)
     if (query.isEmpty() || limit <= 0) return emptyList()
     return memories.asSequence().map { memory ->
-        val keys = memoryKeys(memory.text)
-        val label = memoryKeys(memory.text.substringBefore(':', ""))
+        val term = if(memory.kind.startsWith("Begriff",true)) savedTerm(memory.text) else null
+        val keys = memoryKeys(term?.displayDefinition() ?: memory.text)
+        val label = memoryKeys(term?.topic ?: memory.text.substringBefore(':', ""))
         val score = keys.count { it in query } + label.count { it in query } * 2
         memory to score
     }.filter { it.second > 0 }

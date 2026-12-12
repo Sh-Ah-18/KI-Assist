@@ -1,6 +1,7 @@
 package de.jarvis.offline
 
 import android.os.*
+import android.content.ComponentCallbacks2
 import android.hardware.biometrics.BiometricPrompt
 import android.hardware.biometrics.BiometricManager
 import android.view.WindowManager
@@ -73,11 +74,28 @@ class MainActivity: ComponentActivity() {
             authenticated=true;changed(enabled)
         }
     }
+    override fun onStart() {
+        super.onStart()
+        vm.foreground()
+    }
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations || lockEnabled()) vm.background()
+        val locked = lockEnabled()
+        if (!isChangingConfigurations || locked) vm.background(releaseImmediately=locked)
         cancellation?.cancel()
         authenticating = false
-        if(lockEnabled()) authenticated=false
+        if(locked) authenticated=false
+    }
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            vm.releaseModelForMemoryPressure()
+        }
+    }
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        vm.releaseModelForMemoryPressure()
     }
 }

@@ -4,6 +4,18 @@ Native, private Android-App in Kotlin/Jetpack Compose mit einer echten llama.cpp
 
 Die Geräteleistung, Sprachqualität und Erinnerungszustellung müssen auf dem S24 Ultra geprüft werden. Der Prüfstand der bisherigen Release-APK steht in [docs/VALIDATION-0.1.1.md](docs/VALIDATION-0.1.1.md).
 
+## JARVIS Assistent 0.1.9
+
+[ARM64-APK herunterladen](downloads/JARVIS-0.1.9-assistent-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.9-assistent.txt)
+
+Die APK aktualisiert **JARVIS Assistent 0.1.8** mit derselben Paket-ID und derselben Signatur.
+
+- Das lokale Modell kann für frei formulierte Anfragen eine App-Aktion samt Feldern auswählen. Die App prüft die Anfrage und bestätigt beim Speichern den tatsächlichen Eintrag. Direkte Aktionen wie einfache Aufgaben und bekannte Profilfragen bleiben auch ohne geladenes Modell verfügbar.
+- Frühere Chatnachrichten werden standardmäßig bei Modellantworten ausgelassen. Passende Einträge aus dem Gedächtnis bleiben für die aktuelle Anfrage verfügbar. Unter **Optionen** lässt sich Chatkontext bei Bedarf aktivieren.
+- Gespeicherte Begriffe zeigen die Erklärung und, falls vorhanden, die Übersetzung. Unter **Lernen** lassen sie sich wie Lernkarten durchgehen. Eigene Lernkarten bleiben separat verfügbar.
+- **Hey Jarvis** lässt sich mit Mikrofonfreigabe für den geöffneten Chat aktivieren. Wenn die lokale Android-Spracherkennung verfügbar ist, startet der Ruf eine Sprachrunde oder sendet den direkt folgenden Auftrag.
+- **Optionen** zeigt die Zeiten für Modellstart, Kontextaufbau und Eingabeverarbeitung. Bei einem kurzen App-Wechsel kann das geladene Modell bis zu 45 Sekunden im Arbeitsspeicher bleiben. Eine Sperre oder Speicherdruck gibt den Speicher frei.
+
 ## JARVIS Assistent 0.1.8
 
 [ARM64-APK herunterladen](downloads/JARVIS-0.1.8-assistent-arm64.apk) · [SHA-256-Prüfsumme](downloads/SHA256SUMS-0.1.8-assistent.txt)

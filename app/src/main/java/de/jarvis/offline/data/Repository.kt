@@ -107,6 +107,25 @@ class Repository(val context: Context) : java.io.Closeable {
         saveMemory(text,source,kind)
         return true
     }
+
+    @Synchronized internal fun saveStudyTerm(entry: StudyEntry, source: Long?): Boolean {
+        val existing = memories().firstOrNull {
+            it.kind.startsWith("Begriff",true) &&
+                entryKey(savedTerm(it.text)?.topic ?: it.text.substringBefore(':'))==entryKey(entry.topic)
+        }
+        if(existing==null) {
+            saveMemory(entry.storageText(),source,"Begriff")
+            return true
+        }
+        val oldEntry = savedTerm(existing.text)
+        val updated = when {
+            oldEntry==null -> entry
+            oldEntry.translation.isNullOrBlank() && !entry.translation.isNullOrBlank() -> oldEntry.copy(translation=entry.translation)
+            else -> return false
+        }
+        saveMemory(updated.storageText(),source,"Begriff",existing.id)
+        return true
+    }
     @Synchronized internal fun saveCapturedTask(task: CapturedTask, category: String = "Allgemein"): TaskSaveResult {
         val title = task.title.trim()
         require(title.isNotEmpty() && title.length<=200) { "Die Aufgabe braucht einen Titel mit maximal 200 Zeichen." }

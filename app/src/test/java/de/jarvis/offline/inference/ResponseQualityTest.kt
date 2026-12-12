@@ -78,6 +78,16 @@ class ResponseQualityTest {
         assertEquals("Benchmark als Begriff speichern", history.last().text)
     }
 
+    @Test fun standalonePromptUsesOnlyTheCurrentQuestionAndItsContext() {
+        val history = listOf(
+            Message(1, 1, "user", "Eine alte Frage", 0),
+            Message(2, 1, "assistant", "Eine alte Antwort", 0),
+            Message(3, 1, "user", "Benchmark speichern", 0)
+        )
+        val prompt = promptHistory(history, 1, "Aktueller Kontext: Deutsch", "Was bedeutet Benchmark?")
+        assertEquals(listOf(history.last().copy(text="Was bedeutet Benchmark?\n\nAktueller Kontext: Deutsch")), prompt)
+    }
+
     @Test fun acceptsBilingualExamples() {
         val response = """
             Accountability bedeutet, Verantwortung für Entscheidungen zu übernehmen und Rechenschaft über sie abzulegen.

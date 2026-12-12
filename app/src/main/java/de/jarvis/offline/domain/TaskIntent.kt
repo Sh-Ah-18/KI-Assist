@@ -10,7 +10,8 @@ internal data class TaskIntent(
     val tasks: List<CapturedTask>,
     val remainingQuestion: String? = null,
     val explicit: Boolean = false,
-    val timingProblem: Boolean = false
+    val timingProblem: Boolean = false,
+    val unparsedExplicitDetails: Boolean = false
 ) {
     val task: CapturedTask? get() = tasks.firstOrNull()
 }
@@ -143,6 +144,7 @@ internal fun taskIntent(text: String, now: ZonedDateTime, previousUserMessage: S
     val questions = mutableListOf<String>()
     var explicit = false
     var timingProblem = false
+    var unparsedExplicitDetails = false
     for (segment in separator.split(input).take(12)) {
         val clause = segment.trim().trimEnd('.', '!', '?', ',').trim()
         if (clause.isEmpty()) continue
@@ -163,6 +165,7 @@ internal fun taskIntent(text: String, now: ZonedDateTime, previousUserMessage: S
         }
         explicit = explicit || draft.explicit
         val planned = plannedTasks(draft, now)
+        unparsedExplicitDetails = unparsedExplicitDetails || (draft.explicit && draft.text.isNotBlank() && planned.isEmpty())
         tasks += planned.map(PlannedTask::task)
         timingProblem = timingProblem || planned.any(PlannedTask::timingProblem)
     }
@@ -171,7 +174,8 @@ internal fun taskIntent(text: String, now: ZonedDateTime, previousUserMessage: S
         tasks.distinctBy { entryKey(it.title) to it.reminder?.local }.take(5),
         questions.joinToString(" ").ifBlank { null },
         explicit,
-        timingProblem
+        timingProblem,
+        tasks.isEmpty() && unparsedExplicitDetails
     )
 }
 

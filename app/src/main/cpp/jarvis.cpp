@@ -32,8 +32,11 @@ static std::string str(JNIEnv *e, jstring s) {
     return value;
 }
 static void error(JNIEnv *e,const char *s) { if(!e->ExceptionCheck()) e->ThrowNew(e->FindClass("java/lang/IllegalStateException"),s); }
-extern "C" JNIEXPORT jlong JNICALL Java_de_jarvis_offline_inference_NativeBridge_load(JNIEnv *e,jobject,jstring path,jint context,jint threads) {
+extern "C" JNIEXPORT jlong JNICALL Java_de_jarvis_offline_inference_NativeBridge_load(
+    JNIEnv *e, jobject, jstring path, jint context, jint threads, jlongArray load_stats) {
     try {
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
         llama_log_set(quiet,nullptr); llama_backend_init();
         std::unique_ptr<Session> s(new Session());
         auto mp=llama_model_default_params(); mp.n_gpu_layers=0; mp.load_mode=LLAMA_LOAD_MODE_MMAP; mp.progress_callback=[](float,void *) { return !cancelled.load(); };
@@ -44,6 +47,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_de_jarvis_offline_inference_NativeBridge
 #endif
         s->model=llama_model_load_from_file(str(e,path).c_str(),mp);
         if(!s->model) throw std::runtime_error("GGUF konnte nicht geladen werden. Modell, freien RAM und Architektur pruefen.");
+        const auto setup_start = Clock::now();
         auto cp=llama_context_default_params(); cp.n_ctx=context; cp.n_batch=256; cp.n_ubatch=128;
         cp.abort_callback=[](void *) { return cancelled.load(); };
         cp.n_threads=threads; cp.n_threads_batch=threads; cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_AUTO;
@@ -51,6 +55,12 @@ extern "C" JNIEXPORT jlong JNICALL Java_de_jarvis_offline_inference_NativeBridge
         if(!s->ctx) throw std::runtime_error("Kontext konnte nicht angelegt werden. Kontextlaenge reduzieren.");
         if(!llama_model_chat_template(s->model,nullptr)) throw std::runtime_error("GGUF besitzt kein Chattemplate. Bitte ein Instruct-Modell verwenden.");
         s->templates=common_chat_templates_init(s->model,"");
+        const jlong stats[] = {
+            std::chrono::duration_cast<std::chrono::milliseconds>(setup_start - start).count(),
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - setup_start).count()
+        };
+        e->SetLongArrayRegion(load_stats, 0, 2, stats);
+        if (e->ExceptionCheck()) return 0;
         return reinterpret_cast<jlong>(s.release());
     } catch(const std::exception &x) { error(e,x.what()); return 0; }
 }
@@ -146,7 +156,7 @@ void reduce_uncached_prompt(Session &session, common_chat_templates_inputs &inpu
 
 extern "C" JNIEXPORT jint JNICALL Java_de_jarvis_offline_inference_NativeBridge_generate(
     JNIEnv *e, jobject, jlong h, jobjectArray roles, jobjectArray texts, jfloat temperature,
-    jint requested_limit, jboolean fast_prompt, jintArray prompt_stats, jobject callback) {
+    jint requested_limit, jboolean fast_prompt, jstring grammar, jintArray prompt_stats, jobject callback) {
     auto *s = reinterpret_cast<Session *>(h);
     try {
         const auto prompt_start = std::chrono::steady_clock::now();
@@ -212,7 +222,14 @@ extern "C" JNIEXPORT jint JNICALL Java_de_jarvis_offline_inference_NativeBridge_
         auto *vocab = llama_model_get_vocab(s->model);
         using Sampler = std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)>;
         Sampler sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
-        llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.12f, 0.10f, 0.0f));
+        if (grammar) {
+            const auto rules = str(e, grammar);
+            auto *constraint = llama_sampler_init_grammar(vocab, rules.c_str(), "root");
+            if (!constraint) throw std::runtime_error("Die Antwortregeln konnten nicht geladen werden.");
+            llama_sampler_chain_add(sampler.get(), constraint);
+        } else {
+            llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.12f, 0.10f, 0.0f));
+        }
         if (temperature <= 0) {
             llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
         } else {
